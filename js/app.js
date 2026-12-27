@@ -10,7 +10,7 @@ import {
   isFirebaseConfigured,
   saveAppConfig,
 } from './config.js?v=5';
-import { isWakeLockActive, setWakeLockEnabled } from './cook-mode.js?v=5';
+import { isWakeLockActive, setWakeLockEnabled } from './cook-mode.js?v=6';
 import {
   downloadTextFile,
   exportRecipesToPdf,
@@ -131,9 +131,6 @@ function switchView(viewName) {
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.nav === viewName);
   });
-  if (viewName !== 'detail' && isWakeLockActive()) {
-    setWakeLockEnabled(false, updateWakeLockButton);
-  }
   if (viewName === 'import' && state.user) {
     refreshImportQueue().catch(console.warn);
     refreshImportLogs().catch(console.warn);
@@ -2520,6 +2517,8 @@ function bindEvents() {
 
 function init() {
   bindEvents();
+  // Keep the screen on in every view; the Cook Mode button turns it off.
+  setWakeLockEnabled(true, updateWakeLockButton);
   const cfg = getAppConfig();
   if ($('settings-api-url')) {
     $('settings-api-url').value = cfg.apiUrl;
