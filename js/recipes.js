@@ -7,13 +7,14 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocs,
-  orderBy,
+  getDocFromServer,
+  getDocsFromServer,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 import { getFirebaseServices } from './firebase-client.js';
 
@@ -182,77 +183,91 @@ export function compressImageToDataUri(input, maxWidth = 600, quality = 0.78) {
   });
 }
 
-/**
- * Fetch all recipes owned by the signed-in user along with thumbnails.
- * @param {string} ownerUid
- */
-export async function loadUserRecipes(ownerUid) {
-  const { db } = getFirebaseServices();
-  const q = query(
-    collection(db, RECIPES_COLLECTION),
-    where('ownerUid', '==', ownerUid)
+/** Firestore timestamps as plain objects, so recipes can be compared and stored on the device. */
+function toPlainTimestamps(data) {
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [
+      key,
+      typeof value?.toMillis === 'function'
+        ? { seconds: value.seconds, nanoseconds: value.nanoseconds }
+        : value,
+    ])
   );
-  const snap = await getDocs(q);
-  const recipes = snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
-
-  // Load thumbnails map in parallel (best-effort)
-  const thumbSnap = await getDocs(
-    query(collection(db, THUMBNAILS_COLLECTION), where('ownerUid', '==', ownerUid))
-  );
-  const thumbMap = new Map();
-  thumbSnap.forEach((docSnap) => {
-    thumbMap.set(docSnap.id, docSnap.data().dataUri || '');
-  });
-
-  return recipes.map((r) => ({
-    ...r,
-    source: r.source || (r.sourceUrl ? 'Reel' : (r.tags?.includes('OneNote') ? 'OneNote' : 'Reel')),
-    thumbnailDataUri: thumbMap.get(r.id) || r.thumbnailUrl || '',
-  }));
 }
 
 /**
- * Update all existing user recipes in Firestore that lack a source field to source: 'Reel'.
- * Per user request: all existing recipes in the library are from Reel.
- *
+ * Fetch all recipes owned by the signed-in user, newest first, without photos.
+ * Reads from the server only: offline this rejects, rather than returning an empty library.
  * @param {string} ownerUid
- * @returns {Promise<number>} Number of migrated recipes
  */
-export async function migrateExistingRecipesSource(ownerUid) {
-  if (!ownerUid) return 0;
+export async function fetchUserRecipes(ownerUid) {
   const { db } = getFirebaseServices();
-  const q = query(
-    collection(db, RECIPES_COLLECTION),
-    where('ownerUid', '==', ownerUid)
+  const snap = await getDocsFromServer(
+    query(collection(db, RECIPES_COLLECTION), where('ownerUid', '==', ownerUid))
   );
-  const snap = await getDocs(q);
-  let migratedCount = 0;
-  const updates = [];
-  snap.forEach((docSnap) => {
-    const data = docSnap.data();
-    if (!data.source) {
-      migratedCount += 1;
-      updates.push(
-        updateDoc(doc(db, RECIPES_COLLECTION, docSnap.id), {
-          source: 'Reel',
-        }).catch((err) => {
-          console.warn(`Failed to migrate source for recipe ${docSnap.id}:`, err);
-        })
-      );
+
+  // Per user request: existing recipes that lack a source field are from Reel
+  for (const d of snap.docs) {
+    if (!d.data().source) {
+      updateDoc(d.ref, { source: 'Reel' }).catch((err) => {
+        console.warn(`Failed to migrate source for recipe ${d.id}:`, err);
+      });
     }
-  });
-  if (updates.length > 0) {
-    await Promise.all(updates);
   }
-  return migratedCount;
+
+  return snap.docs
+    .map((d) => ({ id: d.id, ...toPlainTimestamps(d.data()) }))
+    .map((r) => ({ ...r, source: r.source || 'Reel' }))
+    .sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
+}
+
+const MAX_SINGLE_PHOTO_READS = 30;
+
+/**
+ * Download the photos of the given recipes. A recipe left out of the result has no stored photo.
+ * @param {string} ownerUid
+ * @param {string[]} recipeIds
+ * @param {number} totalPhotos Number of photos in the whole library
+ * @returns {Promise<Map<string, string>>} Data URI by recipe ID
+ */
+export async function fetchRecipePhotos(ownerUid, recipeIds, totalPhotos) {
+  const { db } = getFirebaseServices();
+  const found = new Map();
+
+  // Most of the library is missing, such as on a new device: one query is quicker
+  if (recipeIds.length > MAX_SINGLE_PHOTO_READS && recipeIds.length > totalPhotos / 2) {
+    const snap = await getDocsFromServer(
+      query(collection(db, THUMBNAILS_COLLECTION), where('ownerUid', '==', ownerUid))
+    );
+    snap.forEach((d) => found.set(d.id, d.data().dataUri || ''));
+    return found;
+  }
+
+  for (let i = 0; i < recipeIds.length; i += MAX_SINGLE_PHOTO_READS) {
+    await Promise.all(
+      recipeIds.slice(i, i + MAX_SINGLE_PHOTO_READS).map(async (id) => {
+        try {
+          const snap = await getDocFromServer(doc(db, THUMBNAILS_COLLECTION, id));
+          if (snap.exists()) found.set(id, snap.data().dataUri || '');
+        } catch (err) {
+          // The security rules answer "permission denied" for a photo that does not exist
+          if (err.code !== 'permission-denied') throw err;
+        }
+      })
+    );
+  }
+  return found;
 }
 
 /**
  * Create or update a recipe document and optional compressed thumbnail.
+ * @param {string} ownerUid
+ * @param {object} recipeData
+ * @param {string | null} [existingId]
+ * @param {{ keepPhoto?: boolean }} [options] keepPhoto leaves the stored photo of an existing recipe
+ *   as it is. Use it when the photo was not edited, because this device may not have downloaded it yet.
  */
-export async function saveRecipe(ownerUid, recipeData, existingId = null) {
+export async function saveRecipe(ownerUid, recipeData, existingId = null, { keepPhoto = false } = {}) {
   const { db } = getFirebaseServices();
   const recipeRef = existingId
     ? doc(db, RECIPES_COLLECTION, existingId)
@@ -277,29 +292,34 @@ export async function saveRecipe(ownerUid, recipeData, existingId = null) {
     notes: recipeData.notes || '',
     rating: Number(recipeData.rating || 0),
     sourceUrl: recipeData.sourceUrl || null,
-    hasThumbnail: Boolean(thumbnailDataUri),
     updatedAt: serverTimestamp(),
   };
 
-  if (!existingId) {
-    cleanPayload.createdAt = serverTimestamp();
-    await setDoc(recipeRef, cleanPayload);
-  } else {
-    await updateDoc(recipeRef, cleanPayload);
+  // The recipe and its photo are saved together, so no device sees a new version with an old photo
+  const batch = writeBatch(db);
+  if (!(existingId && keepPhoto)) {
+    cleanPayload.hasThumbnail = Boolean(thumbnailDataUri);
+    if (thumbnailDataUri.startsWith('data:image/')) {
+      cleanPayload.thumbnailUpdatedAt = serverTimestamp();
+      batch.set(doc(db, THUMBNAILS_COLLECTION, recipeRef.id), {
+        ownerUid,
+        dataUri: thumbnailDataUri,
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
 
-  if (thumbnailDataUri && thumbnailDataUri.startsWith('data:image/')) {
-    await setDoc(doc(db, THUMBNAILS_COLLECTION, recipeRef.id), {
-      ownerUid,
-      dataUri: thumbnailDataUri,
-      updatedAt: serverTimestamp(),
-    });
-  } else if (existingId && !thumbnailDataUri) {
-    try {
-      await deleteDoc(doc(db, THUMBNAILS_COLLECTION, recipeRef.id));
-    } catch (_) {
-      // Document may not exist in thumbnails collection
-    }
+  if (!existingId) {
+    cleanPayload.createdAt = serverTimestamp();
+    batch.set(recipeRef, cleanPayload);
+  } else {
+    batch.update(recipeRef, cleanPayload);
+  }
+  await batch.commit();
+
+  if (existingId && !keepPhoto && !thumbnailDataUri) {
+    // Not in the batch: the security rules refuse this when there is no stored photo
+    await deleteDoc(doc(db, THUMBNAILS_COLLECTION, recipeRef.id)).catch(() => {});
   }
 
   return recipeRef.id;

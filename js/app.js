@@ -46,7 +46,7 @@ import {
   runCaptionFallbackExtraction,
   runSingleReelExtraction,
   saveImportSessionLog,
-} from './importer.js?v=5';
+} from './importer.js?v=6';
 import { extractRecipesFromZip, validateZipArchive } from './zip-importer.js?v=1';
 import {
   classifyQueueItems,
@@ -59,11 +59,13 @@ import {
   compressImageToDataUri,
   createOrUpdateShareLink,
   deleteRecipeById,
+  fetchRecipePhotos,
+  fetchUserRecipes,
   filterRecipes,
-  loadUserRecipes,
-  migrateExistingRecipesSource,
   saveRecipe,
-} from './recipes.js?v=6';
+} from './recipes.js?v=7';
+import { createLibraryStore } from './library-store.js?v=1';
+import { recipeCache } from './recipe-cache.js?v=1';
 import { computeBulkRecipeUpdates } from './bulk-utils.js?v=1';
 import { applyDirection } from './rtl.js?v=5';
 import {
@@ -83,6 +85,7 @@ const state = {
   selectedRecipeId: null,
   editingRecipeId: null,
   pendingThumbnailDataUri: '',
+  savedThumbnailDataUri: '', // photo of the recipe being edited, before any change
   pendingOneNoteRecipes: [],
   pendingOneNoteUnparsed: [],
   pendingOneNoteFailed: [],
@@ -151,14 +154,58 @@ function updateWakeLockButton(isOn, msg = '') {
   if (msg) $('wake-lock-status').textContent = msg;
 }
 
-async function refreshLibrary() {
-  if (!state.user) return;
-  // Automatically migrate any legacy recipes without source to source: 'Reel'
-  migrateExistingRecipesSource(state.user.uid).catch(console.warn);
-  state.recipes = await loadUserRecipes(state.user.uid);
+const library = createLibraryStore({
+  cache: recipeCache,
+  fetchRecipes: fetchUserRecipes,
+  fetchPhotos: fetchRecipePhotos,
+  onChange: showLibrary,
+});
+
+function showLibrary(recipes) {
+  state.recipes = recipes;
   populateCategoryFilter();
   updateExportFilterOptions();
   renderRecipeGrid();
+  showDownloadedPhoto();
+}
+
+/** Show a photo that finished downloading while its recipe was already open. */
+function showDownloadedPhoto() {
+  if (state.activeView === 'detail') {
+    const recipe = state.recipes.find((r) => r.id === state.selectedRecipeId);
+    if (recipe) renderDetailPhoto(recipe);
+  } else if (state.activeView === 'editor' && state.editingRecipeId) {
+    const recipe = state.recipes.find((r) => r.id === state.editingRecipeId);
+    const isUnchanged = state.pendingThumbnailDataUri === state.savedThumbnailDataUri;
+    if (recipe && isUnchanged && recipe.thumbnailDataUri !== state.savedThumbnailDataUri) {
+      state.savedThumbnailDataUri = recipe.thumbnailDataUri;
+      state.pendingThumbnailDataUri = recipe.thumbnailDataUri;
+      updatePhotoPreviewUI(recipe.thumbnailDataUri);
+    }
+  }
+}
+
+async function openLibrary() {
+  $('recipe-grid').innerHTML = '<div class="empty-state">Loading your recipes...</div>';
+  try {
+    await library.open(state.user.uid);
+    // A library with no recipes and no cached copy also needs its empty state
+    renderRecipeGrid();
+  } catch (err) {
+    if (!state.user) return;
+    console.error('Failed syncing the library:', err);
+    if (state.recipes.length) {
+      showToast('Could not sync. Showing the recipes saved on this device.', true);
+    } else {
+      $('recipe-grid').innerHTML =
+        '<div class="empty-state">Could not load your recipes. Check your connection and reload.</div>';
+    }
+  }
+}
+
+async function refreshLibrary(knownPhotos) {
+  if (!state.user) return;
+  await library.refresh(knownPhotos);
 }
 
 async function refreshShoppingList() {
@@ -234,7 +281,7 @@ function renderRecipeGrid() {
     applyDirection(card, recipe.title, recipe.language);
 
     const thumbHtml = recipe.thumbnailDataUri
-      ? `<img class="card-thumb" src="${escapeHtml(recipe.thumbnailDataUri)}" alt="${escapeHtml(recipe.title)}" loading="lazy" />`
+      ? `<img class="card-thumb" alt="${escapeHtml(recipe.title)}" loading="lazy" />`
       : `<div class="card-thumb card-thumb-placeholder">${recipe.language === 'he' ? 'מתכון' : 'Recipe'}</div>`;
 
     const source = recipe.source || (recipe.sourceUrl ? 'Reel' : (recipe.tags?.includes('OneNote') ? 'OneNote' : 'Manual'));
@@ -263,6 +310,10 @@ function renderRecipeGrid() {
       </div>
     `;
 
+    if (recipe.thumbnailDataUri) {
+      card.querySelector('.card-thumb').src = recipe.thumbnailDataUri;
+    }
+
     card.addEventListener('click', (e) => {
       // If clicking directly on or inside the select checkbox
       if (e.target.classList.contains('card-select-check')) {
@@ -282,6 +333,22 @@ function renderRecipeGrid() {
   }
 }
 
+function renderDetailPhoto(recipe) {
+  const container = $('detail-content');
+  let img = container.querySelector('.detail-hero-img');
+  if (!recipe.thumbnailDataUri) {
+    img?.remove();
+    return;
+  }
+  if (!img) {
+    img = document.createElement('img');
+    img.className = 'detail-hero-img';
+    container.prepend(img);
+  }
+  if (img.src !== recipe.thumbnailDataUri) img.src = recipe.thumbnailDataUri;
+  img.alt = recipe.title;
+}
+
 function openRecipeDetail(recipeId) {
   const recipe = state.recipes.find((r) => r.id === recipeId);
   if (!recipe) return;
@@ -292,13 +359,7 @@ function openRecipeDetail(recipeId) {
   container.innerHTML = '';
   applyDirection(container, recipe.title, recipe.language);
 
-  if (recipe.thumbnailDataUri) {
-    const img = document.createElement('img');
-    img.className = 'detail-hero-img';
-    img.src = recipe.thumbnailDataUri;
-    img.alt = recipe.title;
-    container.appendChild(img);
-  }
+  renderDetailPhoto(recipe);
 
   const titleEl = document.createElement('h2');
   titleEl.textContent = recipe.title;
@@ -336,7 +397,7 @@ function openRecipeDetail(recipeId) {
     btn.textContent = star <= (recipe.rating || 0) ? '★' : '☆';
     btn.title = `Rate ${star} stars`;
     btn.addEventListener('click', async () => {
-      await saveRecipe(state.user.uid, { ...recipe, rating: star }, recipe.id);
+      await bulkUpdateRecipes(state.user.uid, [recipe.id], { rating: star });
       await refreshLibrary();
       openRecipeDetail(recipe.id);
     });
@@ -447,7 +508,8 @@ function updatePhotoPreviewUI(dataUri = '') {
 
 function openRecipeEditor(recipe = null) {
   state.editingRecipeId = recipe?.id || null;
-  state.pendingThumbnailDataUri = recipe?.thumbnailDataUri || '';
+  state.savedThumbnailDataUri = recipe?.thumbnailDataUri || '';
+  state.pendingThumbnailDataUri = state.savedThumbnailDataUri;
   switchView('editor');
 
   $('editor-heading').textContent = recipe ? 'Edit Recipe' : 'New Recipe';
@@ -1113,7 +1175,9 @@ function bindEvents() {
   $('detail-share-btn').addEventListener('click', async () => {
     const recipe = state.recipes.find((r) => r.id === state.selectedRecipeId);
     if (!recipe) return;
-    const shareId = await createOrUpdateShareLink(state.user.uid, recipe);
+    await library.photosReady();
+    const latest = state.recipes.find((r) => r.id === recipe.id) || recipe;
+    const shareId = await createOrUpdateShareLink(state.user.uid, latest);
     const shareUrl = new URL(`share.html?id=${shareId}`, window.location.href).toString();
     await navigator.clipboard?.writeText(shareUrl).catch(() => {});
     $('share-url-output').hidden = false;
@@ -1138,9 +1202,9 @@ function bindEvents() {
           ...translated,
           notes: recipe.notes,
           rating: recipe.rating,
-          thumbnailDataUri: recipe.thumbnailDataUri,
         },
-        recipe.id
+        recipe.id,
+        { keepPhoto: true }
       );
       await refreshLibrary();
       openRecipeDetail(recipe.id);
@@ -1152,10 +1216,15 @@ function bindEvents() {
     }
   });
 
-  $('detail-pdf-btn')?.addEventListener('click', () => {
+  $('detail-pdf-btn')?.addEventListener('click', async () => {
+    await library.photosReady();
     const recipe = state.recipes.find((r) => r.id === state.selectedRecipeId);
     if (!recipe) return showToast('Recipe not found', true);
-    exportRecipesToPdf([recipe], { title: recipe.title });
+    try {
+      exportRecipesToPdf([recipe], { title: recipe.title });
+    } catch (err) {
+      showToast(err.message, true);
+    }
   });
 
   // Editor form - Recipe Photo management (Upload, Paste from clipboard, Drag & Drop, Remove)
@@ -1430,6 +1499,9 @@ function bindEvents() {
 
     const sourceVal = $('edit-source')?.value || (existing?.source || 'Manual');
 
+    const photo = state.pendingThumbnailDataUri;
+    const keepPhoto = Boolean(existing) && photo === state.savedThumbnailDataUri;
+
     try {
       const id = await saveRecipe(
         state.user.uid,
@@ -1448,12 +1520,14 @@ function bindEvents() {
           steps,
           notes: $('edit-notes').value.trim(),
           rating: existing?.rating || 0,
-          thumbnailDataUri: state.pendingThumbnailDataUri,
+          thumbnailDataUri: photo,
         },
-        state.editingRecipeId
+        state.editingRecipeId,
+        { keepPhoto }
       );
       showToast('Recipe saved!');
-      await refreshLibrary();
+      const isNewPhoto = !keepPhoto && photo.startsWith('data:image/');
+      await refreshLibrary(isNewPhoto ? new Map([[id, photo]]) : undefined);
       openRecipeDetail(id);
     } catch (saveErr) {
       console.error('Failed to save recipe:', saveErr);
@@ -2497,10 +2571,15 @@ function bindEvents() {
   });
 
   // Export actions
-  $('export-pdf-btn')?.addEventListener('click', () => {
+  $('export-pdf-btn')?.addEventListener('click', async () => {
+    await library.photosReady();
     const matches = filterRecipesForExport(state.recipes, getExportFilters());
     if (!matches.length) return showToast('No matching recipes to export.', true);
-    exportRecipesToPdf(matches, { title: 'Recipe Manager Cookbook' });
+    try {
+      exportRecipesToPdf(matches, { title: 'Recipe Manager Cookbook' });
+    } catch (err) {
+      showToast(err.message, true);
+    }
   });
 
   $('export-md-btn')?.addEventListener('click', () => {
@@ -2510,7 +2589,8 @@ function bindEvents() {
     showToast(`Exported ${matches.length} recipe(s) to Markdown!`);
   });
 
-  $('export-json-btn')?.addEventListener('click', () => {
+  $('export-json-btn')?.addEventListener('click', async () => {
+    await library.photosReady();
     const matches = filterRecipesForExport(state.recipes, getExportFilters());
     if (!matches.length) return showToast('No matching recipes to export.', true);
     downloadTextFile('recipes-export.json', recipesToJson(matches), 'application/json');
@@ -2529,6 +2609,8 @@ function init() {
     subscribeAuth(async (user) => {
       state.user = user;
       if (!user) {
+        state.recipes = [];
+        library.close();
         switchTopLevelScreen('auth-screen');
         return;
       }
@@ -2537,7 +2619,7 @@ function init() {
       switchView('library');
       try {
         await Promise.all([
-          refreshLibrary(),
+          openLibrary(),
           refreshShoppingList(),
           refreshImportQueue().catch(console.warn),
           refreshImportLogs().catch(console.warn),
