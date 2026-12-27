@@ -5,7 +5,7 @@
 import { isFirebaseConfigured } from './config.js?v=3';
 import { loadSharedRecipe } from './recipes.js?v=3';
 import { applyDirection } from './rtl.js?v=3';
-import { setWakeLockEnabled } from './cook-mode.js?v=3';
+import { setWakeLockEnabled } from './cook-mode.js?v=6';
 
 const root = document.getElementById('share-root');
 const wakeBtn = document.getElementById('share-wake-btn');
