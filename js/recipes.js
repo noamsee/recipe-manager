@@ -17,6 +17,7 @@ import {
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 import { getFirebaseServices } from './firebase-client.js';
+import { getCategoryGroup, matchesDietary } from './categories.js?v=1';
 
 const RECIPES_COLLECTION = 'recipes';
 const THUMBNAILS_COLLECTION = 'recipeThumbnails';
@@ -416,13 +417,14 @@ export async function bulkDeleteRecipes(ownerUid, recipeIds) {
 
 /**
  * Filter recipes client-side across title, ingredients, tags, dietary, and language.
+ * `category` is the id of a category group, from categories.js.
  */
 export function filterRecipes(recipes, { search = '', category = 'ALL', language = 'ALL', dietary = 'ALL', source = 'ALL' }) {
   const q = search.trim().toLowerCase();
   return recipes.filter((r) => {
-    if (category !== 'ALL' && (r.category || 'Other') !== category) return false;
+    if (category !== 'ALL' && getCategoryGroup(r.category) !== category) return false;
     if (language !== 'ALL' && (r.language || 'en') !== language) return false;
-    if (dietary !== 'ALL' && !(r.dietary || []).includes(dietary)) return false;
+    if (dietary !== 'ALL' && !matchesDietary(r, dietary)) return false;
     if (source !== 'ALL') {
       const rSource = r.source || (r.sourceUrl ? 'Reel' : (r.tags?.includes('OneNote') ? 'OneNote' : 'Manual'));
       if (rSource !== source) return false;

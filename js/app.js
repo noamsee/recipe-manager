@@ -46,7 +46,7 @@ import {
   runCaptionFallbackExtraction,
   runSingleReelExtraction,
   saveImportSessionLog,
-} from './importer.js?v=6';
+} from './importer.js?v=7';
 import { extractRecipesFromZip, validateZipArchive } from './zip-importer.js?v=1';
 import {
   classifyQueueItems,
@@ -63,7 +63,17 @@ import {
   fetchUserRecipes,
   filterRecipes,
   saveRecipe,
-} from './recipes.js?v=7';
+} from './recipes.js?v=8';
+import {
+  CATEGORY_GROUPS,
+  countByCategory,
+  countByDietary,
+  DIETARY_FILTERS,
+  getCategoryGroup,
+  pickCategoryPhoto,
+  pickFavoritesAndRecent,
+  sortByTitle,
+} from './categories.js?v=1';
 import { createLibraryStore } from './library-store.js?v=1';
 import { recipeCache } from './recipe-cache.js?v=1';
 import { computeBulkRecipeUpdates } from './bulk-utils.js?v=1';
@@ -91,6 +101,7 @@ const state = {
   pendingOneNoteFailed: [],
   pendingZipRecipes: [],
   filters: { search: '', category: 'ALL', language: 'ALL', dietary: 'ALL', source: 'ALL' },
+  isListOpen: false, // the library shows its recipe list instead of the home
   selectedRecipeIds: new Set(),
   isBulkMode: false,
   importQueue: [],
@@ -161,9 +172,8 @@ const library = createLibraryStore({
 
 function showLibrary(recipes) {
   state.recipes = recipes;
-  populateCategoryFilter();
   updateExportFilterOptions();
-  renderRecipeGrid();
+  renderLibrary();
   showDownloadedPhoto();
 }
 
@@ -188,7 +198,7 @@ async function openLibrary() {
   try {
     await library.open(state.user.uid);
     // A library with no recipes and no cached copy also needs its empty state
-    renderRecipeGrid();
+    renderLibrary();
   } catch (err) {
     if (!state.user) return;
     console.error('Failed syncing the library:', err);
@@ -212,18 +222,222 @@ async function refreshShoppingList() {
   renderShoppingList();
 }
 
-function populateCategoryFilter() {
-  const select = $('filter-category');
-  const current = state.filters.category;
-  const categories = Array.from(new Set(state.recipes.map((r) => r.category || 'Other'))).sort();
-  select.innerHTML = '<option value="ALL">All Categories</option>';
-  for (const cat of categories) {
-    const opt = document.createElement('option');
-    opt.value = cat;
-    opt.textContent = cat;
-    select.appendChild(opt);
+const categoryLabel = (id) => CATEGORY_GROUPS.find((g) => g.id === id)?.label || '';
+const dietaryLabel = (id) => DIETARY_FILTERS.find((d) => d.id === id)?.label || '';
+
+/** Suggest the shared category names, plus any other name already in use. */
+function fillCategoryDatalist(datalist) {
+  if (!datalist) return;
+  const names = new Set([
+    ...CATEGORY_GROUPS.map((g) => g.label),
+    ...state.recipes.map((r) => r.category).filter(Boolean).sort(),
+  ]);
+  datalist.replaceChildren(
+    ...Array.from(names, (name) => {
+      const opt = document.createElement('option');
+      opt.value = name;
+      return opt;
+    })
+  );
+}
+
+/** The home shows until the person picks a category, searches, filters or selects recipes. */
+function isLibraryHome() {
+  const { search, dietary, source } = state.filters;
+  return (
+    state.recipes.length > 0 &&
+    !state.isListOpen &&
+    !state.isBulkMode &&
+    !search.trim() &&
+    dietary === 'ALL' &&
+    source === 'ALL'
+  );
+}
+
+/** Open the recipe list on a category ('ALL' for every recipe), or on a dietary mark. */
+function openLibraryList({ category = 'ALL', dietary = 'ALL' } = {}) {
+  state.isListOpen = true;
+  state.filters.category = category;
+  state.filters.dietary = dietary;
+  $('filter-dietary').value = dietary;
+  renderLibrary();
+  revealActiveCategory();
+  window.scrollTo(0, 0);
+}
+
+function openLibraryHome() {
+  state.isListOpen = false;
+  state.isBulkMode = false;
+  state.selectedRecipeIds.clear();
+  Object.assign(state.filters, { search: '', category: 'ALL', dietary: 'ALL', source: 'ALL' });
+  $('search-input').value = '';
+  $('filter-dietary').value = 'ALL';
+  $('filter-source').value = 'ALL';
+  renderLibrary();
+  window.scrollTo(0, 0);
+}
+
+function renderLibrary() {
+  const isHome = isLibraryHome();
+  $('library-home').hidden = !isHome;
+  $('library-list').hidden = isHome || !state.recipes.length;
+  $('recipe-grid').hidden = isHome;
+  if (isHome) {
+    $('bulk-actions-bar').hidden = true;
+    renderLibraryHome();
+  } else {
+    renderCategoryBar();
+    renderRecipeGrid();
   }
-  select.value = categories.includes(current) ? current : 'ALL';
+}
+
+function recipesInChosenLanguage() {
+  return filterRecipes(state.recipes, { language: state.filters.language });
+}
+
+function renderLibraryHome() {
+  const home = $('library-home');
+  const recipes = recipesInChosenLanguage();
+  // Photos arrive one group at a time and redraw the home: keep the row where the person left it
+  const rowScroll = home.querySelector('.recipe-row')?.scrollLeft || 0;
+
+  if (!recipes.length) {
+    home.innerHTML = '<div class="empty-state">אין עדיין מתכונים בשפה הזאת.</div>';
+    return;
+  }
+
+  home.innerHTML = `
+    <section>
+      <div class="library-section-heading">
+        <h2>מועדפים ואחרונים</h2>
+        <button type="button" class="link-btn" data-open-all>כל המתכונים (${recipes.length})</button>
+      </div>
+      <div class="recipe-row"></div>
+    </section>
+    <section>
+      <div class="library-section-heading"><h2>קטגוריות</h2></div>
+      <div class="category-tiles"></div>
+    </section>
+    <section>
+      <div class="library-section-heading"><h2>לפי תזונה</h2></div>
+      <div class="dietary-counts"></div>
+    </section>
+  `;
+  home.querySelector('[data-open-all]').addEventListener('click', () => openLibraryList());
+
+  const row = home.querySelector('.recipe-row');
+  for (const recipe of pickFavoritesAndRecent(recipes)) row.appendChild(createHomeCard(recipe));
+  row.scrollLeft = rowScroll;
+
+  const tiles = home.querySelector('.category-tiles');
+  for (const group of countByCategory(recipes)) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'category-tile';
+    tile.innerHTML = `
+      <img alt="" />
+      <span class="category-tile-text"><span>${group.label}</span><strong>${group.count}</strong></span>
+    `;
+    tile.querySelector('img').src =
+      pickCategoryPhoto(recipes, group.id) || `assets/categories/${group.id}.svg`;
+    tile.addEventListener('click', () => openLibraryList({ category: group.id }));
+    tiles.appendChild(tile);
+  }
+
+  const dietary = home.querySelector('.dietary-counts');
+  for (const mark of countByDietary(recipes)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pill-btn ${mark.id === 'UNMARKED' ? 'pill-btn-unmarked' : ''}`;
+    btn.innerHTML = `${mark.label} <strong>${mark.count}</strong>`;
+    btn.addEventListener('click', () => openLibraryList({ dietary: mark.id }));
+    dietary.appendChild(btn);
+  }
+}
+
+/** The recipe's photo, or a drawing of its category. */
+function getCardImage(recipe) {
+  return recipe.thumbnailDataUri || `assets/categories/${getCategoryGroup(recipe.category)}.svg`;
+}
+
+function createHomeCard(recipe) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'recipe-card home-card';
+  applyDirection(card, recipe.title, recipe.language);
+
+  const img = document.createElement('img');
+  img.className = 'card-thumb';
+  img.alt = '';
+  img.src = getCardImage(recipe);
+
+  const title = document.createElement('span');
+  title.className = 'home-card-title';
+  title.textContent = recipe.title;
+
+  card.append(img, title);
+  if (recipe.rating) {
+    const stars = document.createElement('span');
+    stars.className = 'stars';
+    stars.textContent = '★'.repeat(recipe.rating);
+    stars.setAttribute('aria-label', `דירוג ${recipe.rating} מתוך 5`);
+    stars.setAttribute('role', 'img');
+    card.appendChild(stars);
+  }
+  card.addEventListener('click', () => openRecipeDetail(recipe.id));
+  return card;
+}
+
+function renderCategoryBar() {
+  const bar = $('category-bar');
+  const recipes = recipesInChosenLanguage();
+  const active = state.filters.category;
+  const barScroll = bar.scrollLeft;
+  const groups = [{ id: 'ALL', label: 'הכול', count: recipes.length }, ...countByCategory(recipes)];
+  // Keep the open category in the bar after its last recipe moved elsewhere
+  if (!groups.some((g) => g.id === active)) {
+    groups.push({ id: active, label: categoryLabel(active), count: 0 });
+  }
+
+  bar.innerHTML = '';
+  for (const group of groups) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pill-btn';
+    btn.setAttribute('aria-pressed', String(group.id === active));
+    btn.innerHTML = `${group.label} <strong>${group.count}</strong>`;
+    btn.addEventListener('click', () => {
+      state.isListOpen = true;
+      state.filters.category = group.id;
+      renderLibrary();
+      revealActiveCategory();
+    });
+    bar.appendChild(btn);
+  }
+  bar.scrollLeft = barScroll;
+}
+
+function revealActiveCategory() {
+  const bar = $('category-bar');
+  const active = bar.querySelector('[aria-pressed="true"]');
+  if (!active) return;
+  const barBox = bar.getBoundingClientRect();
+  const box = active.getBoundingClientRect();
+  bar.scrollLeft += box.left + box.width / 2 - (barBox.left + barBox.width / 2);
+}
+
+function libraryListTitle() {
+  const { search, category, dietary } = state.filters;
+  if (category !== 'ALL') return categoryLabel(category);
+  if (search.trim()) return 'תוצאות חיפוש';
+  if (dietary !== 'ALL') return dietaryLabel(dietary);
+  return 'כל המתכונים';
+}
+
+/** The recipes in the list: a category is sorted by name, anything wider shows the newest first. */
+function getVisibleRecipes() {
+  const visible = filterRecipes(state.recipes, state.filters);
+  return state.filters.category === 'ALL' ? visible : sortByTitle(visible);
 }
 
 function toggleRecipeSelection(id) {
@@ -235,16 +449,18 @@ function toggleRecipeSelection(id) {
   if (state.selectedRecipeIds.size > 0) {
     state.isBulkMode = true;
   }
-  renderRecipeGrid();
+  renderLibrary();
 }
 
 function renderRecipeGrid() {
   const grid = $('recipe-grid');
-  const visible = filterRecipes(state.recipes, state.filters);
+  const visible = getVisibleRecipes();
   const countEl = $('recipe-count');
   if (countEl) {
-    countEl.textContent = `${visible.length} of ${state.recipes.length} recipes`;
+    countEl.textContent = `${visible.length} מתוך ${state.recipes.length} מתכונים`;
   }
+
+  $('library-list-title').textContent = libraryListTitle();
 
   // Update bulk toolbar & actions bar
   const bulkBar = $('bulk-actions-bar');
@@ -253,7 +469,7 @@ function renderRecipeGrid() {
   const selectedCount = state.selectedRecipeIds.size;
 
   if (bulkToggleBtn) {
-    bulkToggleBtn.textContent = state.isBulkMode ? 'Done Selecting' : '☑️ Select Recipes';
+    bulkToggleBtn.textContent = state.isBulkMode ? 'סיום בחירה' : '☑️ בחירת מתכונים';
     bulkToggleBtn.classList.toggle('btn-primary', state.isBulkMode);
     bulkToggleBtn.classList.toggle('btn-secondary', !state.isBulkMode);
   }
@@ -278,17 +494,17 @@ function renderRecipeGrid() {
     card.className = `recipe-card ${isSelected ? 'selected' : ''}`;
     applyDirection(card, recipe.title, recipe.language);
 
-    const thumbHtml = recipe.thumbnailDataUri
-      ? `<img class="card-thumb" alt="${escapeHtml(recipe.title)}" loading="lazy" />`
-      : `<div class="card-thumb card-thumb-placeholder">${recipe.language === 'he' ? 'מתכון' : 'Recipe'}</div>`;
+    const isHebrew = recipe.language === 'he';
 
     const source = recipe.source || (recipe.sourceUrl ? 'Reel' : (recipe.tags?.includes('OneNote') ? 'OneNote' : 'Manual'));
     const stars = recipe.rating ? '★'.repeat(recipe.rating) + '☆'.repeat(5 - recipe.rating) : '';
     const chips = [
-      `<span class="chip chip-source chip-source-${source.toLowerCase()}">${escapeHtml(source)}</span>`,
-      recipe.category ? `<span class="chip">${escapeHtml(recipe.category)}</span>` : '',
-      `<span class="chip">${recipe.language === 'he' ? 'עברית' : 'EN'}</span>`,
-      ...(recipe.dietary || []).slice(0, 2).map((c) => `<span class="chip">${escapeHtml(c)}</span>`),
+      `<span class="chip chip-extra chip-source chip-source-${source.toLowerCase()}">${escapeHtml(source)}</span>`,
+      recipe.category ? `<span class="chip chip-extra">${escapeHtml(recipe.category)}</span>` : '',
+      `<span class="chip chip-extra">${isHebrew ? 'עברית' : 'EN'}</span>`,
+      ...(recipe.dietary || [])
+        .slice(0, 2)
+        .map((c) => `<span class="chip">${escapeHtml((isHebrew && dietaryLabel(c)) || c)}</span>`),
     ]
       .filter(Boolean)
       .join('');
@@ -297,20 +513,18 @@ function renderRecipeGrid() {
       <div class="card-select-overlay" ${!state.isBulkMode && selectedCount === 0 ? 'style="display: none;"' : ''}>
         <input type="checkbox" class="card-select-check" data-id="${recipe.id}" ${isSelected ? 'checked' : ''} aria-label="Select recipe" />
       </div>
-      ${thumbHtml}
+      <img class="card-thumb" alt="" loading="lazy" />
       <div class="card-body">
         <h3>${escapeHtml(recipe.title)}</h3>
         <div class="chip-row">${chips}</div>
         <div class="card-meta">
-          <span>${(recipe.ingredients || []).length} ingredients</span>
+          <span>${(recipe.ingredients || []).length} ${isHebrew ? 'מצרכים' : 'ingredients'}</span>
           ${stars ? `<span class="stars">${stars}</span>` : ''}
         </div>
       </div>
     `;
 
-    if (recipe.thumbnailDataUri) {
-      card.querySelector('.card-thumb').src = recipe.thumbnailDataUri;
-    }
+    card.querySelector('.card-thumb').src = getCardImage(recipe);
 
     card.addEventListener('click', (e) => {
       // If clicking directly on or inside the select checkbox
@@ -513,6 +727,7 @@ function openRecipeEditor(recipe = null) {
   $('editor-heading').textContent = recipe ? 'Edit Recipe' : 'New Recipe';
   $('edit-title').value = recipe?.title || '';
   $('edit-language').value = recipe?.language || 'en';
+  fillCategoryDatalist($('edit-category-datalist'));
   $('edit-category').value = recipe?.category || 'Main';
   if ($('edit-source')) {
     $('edit-source').value = recipe?.source || 'Manual';
@@ -1323,6 +1538,8 @@ function bindEvents() {
         switchView('shopping');
         await refreshShoppingList();
       } else {
+        // "Recipes" returns to an open list, and from the list to the home
+        if (target === 'library' && state.activeView === 'library') openLibraryHome();
         switchView(target);
       }
     });
@@ -1331,23 +1548,26 @@ function bindEvents() {
   // Filters
   $('search-input').addEventListener('input', (e) => {
     state.filters.search = e.target.value;
-    renderRecipeGrid();
+    renderLibrary();
   });
-  $('filter-category').addEventListener('change', (e) => {
-    state.filters.category = e.target.value;
-    renderRecipeGrid();
-  });
+  $('library-home-btn').addEventListener('click', openLibraryHome);
+  for (const mark of DIETARY_FILTERS) {
+    const opt = document.createElement('option');
+    opt.value = mark.id;
+    opt.textContent = mark.label;
+    $('filter-dietary').appendChild(opt);
+  }
   $('filter-language').addEventListener('change', (e) => {
     state.filters.language = e.target.value;
-    renderRecipeGrid();
+    renderLibrary();
   });
   $('filter-dietary').addEventListener('change', (e) => {
     state.filters.dietary = e.target.value;
-    renderRecipeGrid();
+    renderLibrary();
   });
   $('filter-source')?.addEventListener('change', (e) => {
     state.filters.source = e.target.value;
-    renderRecipeGrid();
+    renderLibrary();
   });
 
   // Bulk selection and actions
@@ -1356,25 +1576,25 @@ function bindEvents() {
     if (!state.isBulkMode) {
       state.selectedRecipeIds.clear();
     }
-    renderRecipeGrid();
+    renderLibrary();
   });
 
   $('bulk-select-all-btn')?.addEventListener('click', () => {
     const visible = filterRecipes(state.recipes, state.filters);
     visible.forEach((r) => state.selectedRecipeIds.add(r.id));
     state.isBulkMode = true;
-    renderRecipeGrid();
+    renderLibrary();
   });
 
   $('bulk-deselect-all-btn')?.addEventListener('click', () => {
     state.selectedRecipeIds.clear();
-    renderRecipeGrid();
+    renderLibrary();
   });
 
   $('bulk-exit-btn')?.addEventListener('click', () => {
     state.isBulkMode = false;
     state.selectedRecipeIds.clear();
-    renderRecipeGrid();
+    renderLibrary();
   });
 
   $('bulk-delete-btn')?.addEventListener('click', async () => {
@@ -1405,19 +1625,7 @@ function bindEvents() {
 
     $('bulk-edit-modal-title').textContent = `Bulk Edit Labels (${count} recipes)`;
 
-    // Populate category datalist with existing categories
-    const datalist = $('bulk-category-datalist');
-    if (datalist) {
-      datalist.innerHTML = '';
-      const existingCats = Array.from(
-        new Set(state.recipes.map((r) => r.category || 'Other').filter(Boolean))
-      ).sort();
-      for (const cat of existingCats) {
-        const opt = document.createElement('option');
-        opt.value = cat;
-        datalist.appendChild(opt);
-      }
-    }
+    fillCategoryDatalist($('bulk-category-datalist'));
 
     // Reset fields & enable/disable states
     const form = $('bulk-edit-form');
@@ -1525,8 +1733,7 @@ function bindEvents() {
 
       state.selectedRecipeIds.clear();
       state.isBulkMode = false;
-      populateCategoryFilter();
-      renderRecipeGrid();
+      renderLibrary();
       $('bulk-edit-dialog')?.close();
       showToast(`Successfully updated labels on ${count} recipes!`);
     } catch (err) {
@@ -2614,6 +2821,7 @@ function init() {
       state.user = user;
       if (!user) {
         state.recipes = [];
+        openLibraryHome();
         library.close();
         switchTopLevelScreen('auth-screen');
         return;

@@ -11,6 +11,7 @@ Bilingual (**Hebrew RTL & English LTR**) personal Recipe Manager web app designe
 - **Batch & WhatsApp Importer:** Upload a WhatsApp *"Export Chat (Without Media)"* `.txt` file or paste multiple Reel URLs to extract in a deduplicated queue.
 - **OneNote Bulk Import:** Upload exported OneNote `.html`, `.docx`, or `.pdf` files to parse existing recipes via Gemini.
 - **Bilingual RTL/LTR & Translation:** Automatic Hebrew (`rtl`) / English (`ltr`) detection per recipe plus an on-demand **Translate HE ↔ EN** button.
+- **Home by Category:** Favorites and recent recipes, photo tiles for ten categories, and dietary counts. Hebrew and English category names are grouped together when shown, and the saved recipes are not changed.
 - **Fast Library Loading:** Recipes and photos are kept on the device (IndexedDB) and shown right away. Each visit then syncs recipe text and downloads only new or changed photos. Signing out erases the copy.
 - **Cook Mode & Supermarket List:** Screen Wake Lock API, checkable ingredients/steps, Firestore shopping list, compressed thumbnails, ratings/notes, read-only public share links (`share.html`), and JSON/Markdown export.
 
