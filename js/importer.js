@@ -20,7 +20,7 @@ import {
   saveImportSessionLog,
   setQueueItemProcessing,
 } from './import-queue.js?v=5';
-import { saveRecipe } from './recipes.js?v=7';
+import { saveRecipe } from './recipes.js?v=8';
 import { buildBatchQueue, normalizeReelUrl, parseWhatsAppExport } from './whatsapp-parser.js?v=5';
 
 export {

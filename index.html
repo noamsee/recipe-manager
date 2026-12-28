@@ -33,7 +33,7 @@
   <meta name="twitter:description" content="Your bilingual Hebrew & English kitchen library. Extract recipes from Instagram & Facebook Reels, WhatsApp chats, and OneNote." />
   <meta name="twitter:image" content="https://noamsee.github.io/recipe-manager/assets/og-share-card.png?v=3" />
 
-  <link rel="stylesheet" href="css/styles.css?v=15" />
+  <link rel="stylesheet" href="css/styles.css?v=16" />
   <script src="js/vendor/jszip.min.js"></script>
 </head>
 <body>
@@ -77,38 +77,41 @@
     <main class="container">
       <!-- Library View -->
       <section id="view-library">
-        <div class="filter-bar">
-          <input id="search-input" type="search" placeholder="Search title, ingredients, tags (EN / עברית)..." />
-          <select id="filter-category">
-            <option value="ALL">All Categories</option>
-          </select>
-          <select id="filter-language">
-            <option value="ALL">All Languages</option>
-            <option value="he">Hebrew (עברית)</option>
+        <div class="filter-bar" dir="rtl">
+          <input id="search-input" type="search" aria-label="חיפוש מתכון" placeholder="חיפוש לפי שם, מצרך או תגית" />
+          <select id="filter-language" aria-label="שפה">
+            <option value="ALL">כל השפות</option>
+            <option value="he">עברית</option>
             <option value="en">English</option>
           </select>
-          <select id="filter-dietary">
-            <option value="ALL">All Dietary</option>
-            <option value="meat">Meat</option>
-            <option value="dairy">Dairy</option>
-            <option value="parve">Parve</option>
-            <option value="vegan">Vegan</option>
-            <option value="vegetarian">Vegetarian</option>
-            <option value="gluten-free">Gluten-Free</option>
-          </select>
-          <select id="filter-source">
-            <option value="ALL">All Sources</option>
-            <option value="Reel">Reel</option>
-            <option value="OneNote">OneNote</option>
-            <option value="Manual">Manual</option>
-          </select>
         </div>
-        <div class="library-toolbar-row">
-          <p id="recipe-count" class="muted"></p>
-          <div class="row">
-            <button id="bulk-mode-toggle-btn" type="button" class="btn-secondary btn-sm">
-              ☑️ Select Recipes
-            </button>
+
+        <!-- Home: favorites, category tiles and dietary counts -->
+        <div id="library-home" class="library-home" dir="rtl" hidden></div>
+
+        <!-- Recipe list: one category, all recipes, or search results -->
+        <div id="library-list" hidden>
+          <nav id="category-bar" class="category-bar" dir="rtl" aria-label="קטגוריות"></nav>
+          <div class="library-list-heading" dir="rtl">
+            <h2 id="library-list-title"></h2>
+            <button id="library-home-btn" type="button" class="btn-secondary">כל הקטגוריות</button>
+          </div>
+          <div class="library-toolbar-row" dir="rtl">
+            <p id="recipe-count" class="muted"></p>
+            <div class="row wrap library-list-tools">
+              <select id="filter-dietary" aria-label="תזונה">
+                <option value="ALL">תזונה</option>
+              </select>
+              <select id="filter-source" aria-label="מקור">
+                <option value="ALL">מקור</option>
+                <option value="Reel">Reel</option>
+                <option value="OneNote">OneNote</option>
+                <option value="Manual">הוספה ידנית</option>
+              </select>
+              <button id="bulk-mode-toggle-btn" type="button" class="btn-secondary btn-sm">
+                ☑️ בחירת מתכונים
+              </button>
+            </div>
           </div>
         </div>
 
@@ -132,7 +135,7 @@
           </div>
         </div>
 
-        <div id="recipe-grid" class="recipe-grid"></div>
+        <div id="recipe-grid" class="recipe-grid" dir="rtl"></div>
       </section>
 
       <!-- Recipe Detail & Cook Mode -->
@@ -182,7 +185,7 @@
               </label>
             </div>
             <div class="grid-4">
-              <label>Category <input id="edit-category" type="text" placeholder="Main, Dessert..." /></label>
+              <label>Category <input id="edit-category" type="text" list="edit-category-datalist" placeholder="Main, Dessert..." /><datalist id="edit-category-datalist"></datalist></label>
               <label>Servings <input id="edit-servings" type="number" min="1" /></label>
               <label>Prep (min) <input id="edit-prep" type="number" min="0" /></label>
               <label>Cook (min) <input id="edit-cook" type="number" min="0" /></label>
@@ -699,6 +702,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>
