@@ -17,7 +17,7 @@ import {
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 import { getFirebaseServices } from './firebase-client.js';
-import { getRecipeGroup, matchesDietary } from './categories.js?v=2';
+import { getRecipeGroup, matchesDietary } from './categories.js?v=3';
 
 const RECIPES_COLLECTION = 'recipes';
 const THUMBNAILS_COLLECTION = 'recipeThumbnails';

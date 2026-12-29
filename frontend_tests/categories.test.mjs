@@ -47,6 +47,13 @@ test('vegan recipes count as vegetarian and recipes with no mark are counted apa
   assert.equal(matchesDietary({ dietary: ['vegetarian'] }, 'vegan'), false);
 });
 
+test('recipes marked for Passover are counted and filtered by their own mark', () => {
+  const recipes = [{ dietary: ['parve', 'passover'] }, { dietary: ['gluten-free'] }];
+  const passover = countByDietary(recipes).find((d) => d.id === 'passover');
+  assert.deepEqual(passover, { id: 'passover', label: 'כשר לפסח', count: 1 });
+  assert.equal(matchesDietary(recipes[1], 'passover'), false);
+});
+
 test('a category shows the photo of its best rated recipe', () => {
   const recipes = [
     { id: 'a', category: 'Soup', thumbnailDataUri: 'A', rating: 3 },

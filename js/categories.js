@@ -27,6 +27,7 @@ export const DIETARY_FILTERS = [
   { id: 'dairy', label: 'חלבי' },
   { id: 'meat', label: 'בשרי' },
   { id: 'parve', label: 'פרווה' },
+  { id: 'passover', label: 'כשר לפסח' },
   { id: 'UNMARKED', label: 'לא סומן' },
 ];
 

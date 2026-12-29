@@ -142,3 +142,8 @@ def test_parse_text_and_translate_and_onenote(monkeypatch) -> None:
         files={"file": ("bad.exe", b"binary", "application/octet-stream")},
     )
     assert bad_onenote.status_code == 400
+
+
+def test_passover_is_a_valid_dietary_tag() -> None:
+    recipe = ExtractedRecipe(title="עוגת שקדים", language="he", dietary=["parve", "passover"])
+    assert recipe.dietary == ["parve", "passover"]

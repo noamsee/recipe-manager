@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, HttpUrl
 
 
-DietaryTag = Literal["meat", "dairy", "parve", "vegan", "vegetarian", "gluten-free"]
+DietaryTag = Literal["meat", "dairy", "parve", "vegan", "vegetarian", "gluten-free", "passover"]
 LanguageCode = Literal["he", "en"]
 
 
