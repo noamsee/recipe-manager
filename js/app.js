@@ -46,7 +46,7 @@ import {
   runCaptionFallbackExtraction,
   runSingleReelExtraction,
   saveImportSessionLog,
-} from './importer.js?v=8';
+} from './importer.js?v=9';
 import { extractRecipesFromZip, validateZipArchive } from './zip-importer.js?v=1';
 import {
   classifyQueueItems,
@@ -63,7 +63,7 @@ import {
   fetchUserRecipes,
   filterRecipes,
   saveRecipe,
-} from './recipes.js?v=9';
+} from './recipes.js?v=10';
 import {
   CATEGORY_GROUPS,
   countByCategory,
@@ -82,7 +82,7 @@ import {
   pickCategoryPhoto,
   pickFavoritesAndRecent,
   sortByTitle,
-} from './categories.js?v=2';
+} from './categories.js?v=3';
 import { createLibraryStore } from './library-store.js?v=1';
 import { recipeCache } from './recipe-cache.js?v=1';
 import { computeBulkRecipeUpdates } from './bulk-utils.js?v=1';

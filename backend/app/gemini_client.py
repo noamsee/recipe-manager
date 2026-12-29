@@ -23,6 +23,7 @@ Rules:
 - Suggest concise category (e.g. Main, Dessert, Salad, Soup, Breakfast, Baking, Side, Drink),
   relevant dietary tags from [meat, dairy, parve, vegan, vegetarian, gluten-free], and 2-6 helpful tags.
 - If prep time, cook time, or servings are not stated, return null for those fields.
+- Add the dietary tag 'passover' only when the content explicitly says the recipe is kosher for Passover; never infer it from the ingredients.
 - Set source='Reel'.
 """.strip()
 
@@ -43,6 +44,7 @@ SOURCE & TAG RULES:
 - If page markers like '=== PAGE X ===' are present in the text, set pageNumber to X (integer).
 - Ignore completely unrelated non-food notes (e.g. passwords, shopping lists, meeting minutes).
 - Suggest concise category, dietary tags from [meat, dairy, parve, vegan, vegetarian, gluten-free], and 2-6 helpful tags.
+- Add the dietary tag 'passover' only when the text explicitly says the recipe is kosher for Passover; never infer it from the ingredients.
 """.strip()
 
 
