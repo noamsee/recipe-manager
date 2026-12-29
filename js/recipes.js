@@ -17,7 +17,7 @@ import {
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 import { getFirebaseServices } from './firebase-client.js';
-import { getCategoryGroup, matchesDietary } from './categories.js?v=1';
+import { getRecipeGroup, matchesDietary } from './categories.js?v=2';
 
 const RECIPES_COLLECTION = 'recipes';
 const THUMBNAILS_COLLECTION = 'recipeThumbnails';
@@ -295,6 +295,11 @@ export async function saveRecipe(ownerUid, recipeData, existingId = null, { keep
     sourceUrl: recipeData.sourceUrl || null,
     updatedAt: serverTimestamp(),
   };
+  // Left out when unknown, so that saving a recipe never takes it out of a category the person added
+  if (recipeData.ownCategory !== undefined) {
+    cleanPayload.ownCategory = Boolean(recipeData.ownCategory);
+    cleanPayload.previousCategory = recipeData.previousCategory || null;
+  }
 
   // The recipe and its photo are saved together, so no device sees a new version with an old photo
   const batch = writeBatch(db);
@@ -417,12 +422,12 @@ export async function bulkDeleteRecipes(ownerUid, recipeIds) {
 
 /**
  * Filter recipes client-side across title, ingredients, tags, dietary, and language.
- * `category` is the id of a category group, from categories.js.
+ * `category` is the id of a category group, as getRecipeGroup in categories.js returns it.
  */
 export function filterRecipes(recipes, { search = '', category = 'ALL', language = 'ALL', dietary = 'ALL', source = 'ALL' }) {
   const q = search.trim().toLowerCase();
   return recipes.filter((r) => {
-    if (category !== 'ALL' && getCategoryGroup(r.category) !== category) return false;
+    if (category !== 'ALL' && getRecipeGroup(r) !== category) return false;
     if (language !== 'ALL' && (r.language || 'en') !== language) return false;
     if (dietary !== 'ALL' && !matchesDietary(r, dietary)) return false;
     if (source !== 'ALL') {

@@ -4,6 +4,13 @@ import {
   countByCategory,
   countByDietary,
   getCategoryGroup,
+  findRecipesByCategoryName,
+  getCategoryNameError,
+  getCategorySuggestions,
+  getRecipeGroup,
+  joinOwnCategory,
+  leaveOwnCategory,
+  moveToGroup,
   matchesDietary,
   pickCategoryPhoto,
   pickFavoritesAndRecent,
@@ -64,4 +71,68 @@ test('sortByTitle orders alphabetically without changing the original list', () 
   const recipes = [{ title: 'שקשוקה' }, { title: 'בורקס' }, { title: 'חלה' }];
   assert.deepEqual(sortByTitle(recipes).map((r) => r.title), ['בורקס', 'חלה', 'שקשוקה']);
   assert.equal(recipes[0].title, 'שקשוקה');
+});
+
+test('an added category is a group of its own, shown before "אחר"', () => {
+  const pasta = { id: 'p', category: 'פסטות', ownCategory: true };
+  const recipes = [{ category: 'zzz' }, pasta, { category: 'פסטה' }];
+  assert.deepEqual(countByCategory(recipes).map((c) => [c.label, c.count]), [['עיקריות', 1], ['פסטות', 1], ['אחר', 1]]);
+});
+
+test('a recipe goes back to its earlier category when it leaves an added one', () => {
+  const soup = { id: 's', category: 'Soup' };
+  const joined = { ...soup, ...joinOwnCategory(soup, ' חורף ') };
+  assert.equal(getRecipeGroup(joined), 'own:חורף');
+  const renamed = { ...joined, ...joinOwnCategory(joined, 'ימים קרים') };
+  assert.equal(renamed.previousCategory, 'Soup');
+  assert.equal(getRecipeGroup({ ...renamed, ...leaveOwnCategory(renamed) }), 'soups');
+});
+
+test('a category name must be new, but a category can keep its own name', () => {
+  const recipes = [{ category: 'חגים', ownCategory: true }];
+  assert.ok(getCategoryNameError('  ', recipes));
+  assert.ok(getCategoryNameError('סלטים', recipes));
+  assert.ok(getCategoryNameError('חגים ', recipes));
+  assert.equal(getCategoryNameError('חגים', recipes, 'own:חגים'), '');
+  assert.equal(getCategoryNameError('פסטות', recipes), '');
+});
+
+test('picking a category from the list keeps the original text when the group did not change', () => {
+  const recipes = [{ category: 'פסטות', ownCategory: true }];
+  assert.deepEqual(moveToGroup({ category: 'Salad' }, 'salads', recipes), {});
+  assert.equal(moveToGroup({ category: 'Salad' }, 'soups', recipes).category, 'מרקים');
+  const joined = moveToGroup({ category: 'Main' }, 'own:פסטות', recipes);
+  assert.deepEqual(joined, { category: 'פסטות', ownCategory: true, previousCategory: 'Main' });
+  assert.equal(moveToGroup(joined, 'other', recipes).ownCategory, false);
+});
+
+test('sauces and marinades are found by name, without the dishes made with them', () => {
+  const titles = (name, list) => findRecipesByCategoryName(name, list.map((title) => ({ title }))).map((r) => r.title);
+  const sauces = ['רוטב עגבניות', 'טחינה ירוקה', 'Tomato Sauce', 'Peanut sauce for noodles', 'Basil Pesto', 'צ׳ימיצ׳ורי'];
+  const marinades = ['מרינדה לעוף', 'מרינדת סויה', 'BBQ Marinade'];
+  const dishes = [
+    'סלק ברוטב בלסמי מצומצם',
+    'כרובית בתנור + טחינה',
+    'חצילים קלויים במרינדת דבש וסויה',
+    'Chicken in Tomato Sauce',
+    'Pasta with pesto',
+  ];
+  const all = [...sauces, ...marinades, ...dishes];
+  assert.deepEqual(titles('רטבים', all), sauces);
+  assert.deepEqual(titles('Sauces', all), sauces);
+  assert.deepEqual(titles('מרינדות', all), marinades);
+});
+
+test('other category names find recipes by the beginning of a word', () => {
+  const recipes = [{ title: 'פסטה ברוטב' }, { title: 'לחם שיפון' }, { title: 'סלט', category: 'לחמים' }];
+  assert.equal(findRecipesByCategoryName('פסטות', recipes).length, 1);
+  assert.equal(findRecipesByCategoryName('לחמים', recipes).length, 2);
+  assert.equal(findRecipesByCategoryName('', recipes).length, 0);
+});
+
+test('a category is suggested until it is added, and only when recipes fit it', () => {
+  const recipes = [{ title: 'רוטב פסטו' }, { title: 'עוגה' }];
+  assert.deepEqual(getCategorySuggestions(recipes).map((s) => [s.name, s.recipes.length]), [['רטבים', 1]]);
+  recipes.push({ title: 'x', category: 'רטבים', ownCategory: true });
+  assert.deepEqual(getCategorySuggestions(recipes), []);
 });
