@@ -186,7 +186,10 @@
               </label>
             </div>
             <div class="grid-4">
-              <label>Category <input id="edit-category" type="text" list="edit-category-datalist" placeholder="Main, Dessert..." /><datalist id="edit-category-datalist"></datalist></label>
+              <label>Category
+                <select id="edit-category" dir="auto"></select>
+                <input id="edit-category-new" type="text" dir="auto" maxlength="40" aria-label="שם הקטגוריה החדשה" placeholder="שם הקטגוריה החדשה" hidden />
+              </label>
               <label>Servings <input id="edit-servings" type="number" min="1" /></label>
               <label>Prep (min) <input id="edit-prep" type="number" min="0" /></label>
               <label>Cook (min) <input id="edit-cook" type="number" min="0" /></label>
@@ -617,14 +620,8 @@
           <strong>Change Category</strong>
         </label>
         <div class="bulk-field-content">
-          <input
-            id="bulk-category-input"
-            type="text"
-            list="bulk-category-datalist"
-            placeholder="e.g. תוספות, סלטים, מרקים, Main, Dessert..."
-            disabled
-          />
-          <datalist id="bulk-category-datalist"></datalist>
+          <select id="bulk-category" dir="auto" aria-label="Category" disabled></select>
+          <input id="bulk-category-new" type="text" dir="auto" maxlength="40" aria-label="שם הקטגוריה החדשה" placeholder="שם הקטגוריה החדשה" hidden />
         </div>
       </div>
 
@@ -711,6 +708,7 @@
         <button type="button" id="category-close-btn" class="btn-ghost btn-sm" aria-label="סגירה">&times;</button>
       </div>
       <label>שם הקטגוריה <input id="category-name" type="text" maxlength="40" autocomplete="off" placeholder="למשל: פסטות, חגים, על האש" /></label>
+      <button type="button" id="category-match-btn" class="btn-secondary" hidden></button>
       <label>אילו מתכונים להכניס אליה? <input id="category-recipe-search" type="search" placeholder="חיפוש מתכון" /></label>
       <div id="category-recipes" class="category-recipes"></div>
       <p id="category-picked-count" class="muted small" aria-live="polite"></p>

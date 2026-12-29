@@ -69,16 +69,18 @@ import {
   countByCategory,
   countByDietary,
   DIETARY_FILTERS,
+  findRecipesByCategoryName,
   getCategoryNameError,
+  getCategorySuggestions,
   getRecipeGroup,
   isOwnGroup,
   joinOwnCategory,
   leaveOwnCategory,
   listOwnCategories,
+  moveToGroup,
   ownGroupId,
   pickCategoryPhoto,
   pickFavoritesAndRecent,
-  setRecipeCategory,
   sortByTitle,
 } from './categories.js?v=2';
 import { createLibraryStore } from './library-store.js?v=1';
@@ -108,6 +110,7 @@ const state = {
   pendingOneNoteFailed: [],
   pendingZipRecipes: [],
   filters: { search: '', category: 'ALL', language: 'ALL', dietary: 'ALL', source: 'ALL' },
+  editorCategory: null, // category of the recipe or imported draft open in the editor
   editingCategoryId: null, // the category open in the category dialog; null for a new one
   categoryRecipeIds: new Set(), // recipes picked in the category dialog
   isListOpen: false, // the library shows its recipe list instead of the home
@@ -235,21 +238,46 @@ const categoryLabel = (id) =>
   [...CATEGORY_GROUPS, ...listOwnCategories(state.recipes)].find((g) => g.id === id)?.label || '';
 const dietaryLabel = (id) => DIETARY_FILTERS.find((d) => d.id === id)?.label || '';
 
-/** Suggest the shared category names, plus any other name already in use. */
-function fillCategoryDatalist(datalist) {
-  if (!datalist) return;
-  const names = new Set([
-    ...CATEGORY_GROUPS.map((g) => g.label),
-    ...listOwnCategories(state.recipes).map((g) => g.label),
-    ...state.recipes.map((r) => r.category).filter(Boolean).sort(),
-  ]);
-  datalist.replaceChildren(
-    ...Array.from(names, (name) => {
-      const opt = document.createElement('option');
-      opt.value = name;
-      return opt;
-    })
-  );
+const NEW_CATEGORY = 'NEW';
+
+/** Fill a category list, with a last option that opens a text box for a new name. */
+function fillCategorySelect(selectId, groupId) {
+  const options = [...CATEGORY_GROUPS.slice(0, -1), ...listOwnCategories(state.recipes)];
+  options.push(CATEGORY_GROUPS.at(-1), { id: NEW_CATEGORY, label: '+ קטגוריה חדשה' });
+  const select = $(selectId);
+  select.replaceChildren(...options.map((g) => new Option(g.label, g.id)));
+  select.value = groupId;
+  $(`${selectId}-new`).value = '';
+  updateNewCategoryInput(selectId);
+}
+
+function updateNewCategoryInput(selectId) {
+  const select = $(selectId);
+  const input = $(`${selectId}-new`);
+  input.hidden = select.disabled || select.value !== NEW_CATEGORY;
+}
+
+/** What is wrong with the new category typed under a category list, or ''. */
+function getCategorySelectError(selectId) {
+  return $(selectId).value === NEW_CATEGORY
+    ? getCategoryNameError($(`${selectId}-new`).value, state.recipes)
+    : '';
+}
+
+/** Fields that move a recipe to the category picked in a category list. */
+function getPickedCategoryFields(selectId, recipe, recipes) {
+  const groupId = $(selectId).value;
+  return groupId === NEW_CATEGORY
+    ? joinOwnCategory(recipe, $(`${selectId}-new`).value)
+    : moveToGroup(recipe, groupId, recipes);
+}
+
+/** Show a recipe's category in the editor. An imported draft has category text but is not saved yet. */
+function setEditorCategory(recipe) {
+  state.editorCategory = recipe?.category
+    ? { category: recipe.category, ownCategory: Boolean(recipe.ownCategory) }
+    : null;
+  fillCategorySelect('edit-category', state.editorCategory ? getRecipeGroup(state.editorCategory) : 'mains');
 }
 
 /** The home shows until the person picks a category, searches, filters or selects recipes. */
@@ -330,6 +358,7 @@ function renderLibraryHome() {
         <h2>קטגוריות</h2>
         <button type="button" class="link-btn" data-new-category>+ קטגוריה חדשה</button>
       </div>
+      <div class="category-suggestions"></div>
       <div class="category-tiles"></div>
     </section>
     <section>
@@ -343,6 +372,16 @@ function renderLibraryHome() {
   const row = home.querySelector('.recipe-row');
   for (const recipe of pickFavoritesAndRecent(recipes)) row.appendChild(createHomeCard(recipe));
   row.scrollLeft = rowScroll;
+
+  const suggestions = home.querySelector('.category-suggestions');
+  for (const { name, recipes: found } of getCategorySuggestions(state.recipes)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'category-suggestion';
+    btn.innerHTML = `<span>נמצאו מתכונים שמתאימים ל<strong>${escapeHtml(name)}</strong> (${found.length})</span><span class="category-suggestion-action">בדיקה והוספה</span>`;
+    btn.addEventListener('click', () => openCategoryDialog(null, { name, recipes: found }));
+    suggestions.appendChild(btn);
+  }
 
   const tiles = home.querySelector('.category-tiles');
   for (const group of countByCategory(recipes)) {
@@ -448,12 +487,17 @@ function revealActiveCategory() {
   bar.scrollLeft += box.left + box.width / 2 - (barBox.left + barBox.width / 2);
 }
 
-/** Add a category, or edit one that the person added: its name and the recipes in it. */
-function openCategoryDialog(groupId = null) {
-  const label = groupId ? categoryLabel(groupId) : '';
+/**
+ * Add a category, or edit one that the person added: its name and the recipes in it.
+ * A suggestion opens a new category with its name and recipes already filled in.
+ */
+function openCategoryDialog(groupId = null, suggestion = null) {
+  const label = groupId ? categoryLabel(groupId) : suggestion?.name || '';
   state.editingCategoryId = groupId;
   state.categoryRecipeIds = new Set(
-    state.recipes.filter((r) => groupId && getRecipeGroup(r) === groupId).map((r) => r.id)
+    (suggestion?.recipes || state.recipes.filter((r) => groupId && getRecipeGroup(r) === groupId)).map(
+      (r) => r.id
+    )
   );
   $('category-dialog-title').textContent = groupId ? 'עריכת קטגוריה' : 'קטגוריה חדשה';
   $('category-name').value = label;
@@ -464,6 +508,7 @@ function openCategoryDialog(groupId = null) {
   const inside = state.recipes.filter((r) => state.categoryRecipeIds.has(r.id));
   const outside = state.recipes.filter((r) => !state.categoryRecipeIds.has(r.id));
   renderCategoryRecipes([...sortByTitle(inside), ...sortByTitle(outside)]);
+  updateCategoryMatches();
   $('category-dialog').showModal();
 }
 
@@ -494,7 +539,31 @@ function renderCategoryRecipes(recipes) {
   updateCategoryPickedCount();
 }
 
+/** Recipes that fit the name in the dialog and are not picked yet. */
+function getUnpickedMatches() {
+  return findRecipesByCategoryName($('category-name').value, state.recipes).filter(
+    (r) => !state.categoryRecipeIds.has(r.id)
+  );
+}
+
+function updateCategoryMatches() {
+  const count = getUnpickedMatches().length;
+  $('category-match-btn').hidden = !count;
+  $('category-match-btn').textContent = `סימון מתכונים שמתאימים לפי השם (${count})`;
+}
+
+function pickCategoryMatches() {
+  const matches = getUnpickedMatches();
+  matches.forEach((r) => state.categoryRecipeIds.add(r.id));
+  const picked = state.recipes.filter((r) => state.categoryRecipeIds.has(r.id));
+  const others = state.recipes.filter((r) => !state.categoryRecipeIds.has(r.id));
+  $('category-recipe-search').value = '';
+  renderCategoryRecipes([...sortByTitle(picked), ...sortByTitle(others)]);
+  $('category-recipes').scrollTop = 0;
+}
+
 function updateCategoryPickedCount() {
+  updateCategoryMatches();
   $('category-error').textContent = '';
   $('category-picked-count').textContent = `נבחרו ${state.categoryRecipeIds.size} מתכונים`;
 }
@@ -858,8 +927,7 @@ function openRecipeEditor(recipe = null) {
   $('editor-heading').textContent = recipe ? 'Edit Recipe' : 'New Recipe';
   $('edit-title').value = recipe?.title || '';
   $('edit-language').value = recipe?.language || 'en';
-  fillCategoryDatalist($('edit-category-datalist'));
-  $('edit-category').value = recipe?.category || 'Main';
+  setEditorCategory(recipe);
   if ($('edit-source')) {
     $('edit-source').value = recipe?.source || 'Manual';
   }
@@ -1132,7 +1200,7 @@ function openManualEditorWithCandidate(candidate) {
   $('editor-heading').textContent = 'Review & Add Recipe Manually';
   $('edit-title').value = candidate.title || '';
   $('edit-language').value = candidate.language === 'he' ? 'he' : 'en';
-  $('edit-category').value = candidate.category || 'Main';
+  setEditorCategory(candidate);
   $('edit-servings').value = candidate.servings || '';
   $('edit-prep').value = candidate.prepTimeMinutes || '';
   $('edit-cook').value = candidate.cookTimeMinutes || '';
@@ -1683,6 +1751,13 @@ function bindEvents() {
   });
   $('library-home-btn').addEventListener('click', openLibraryHome);
 
+  for (const id of ['edit-category', 'bulk-category']) {
+    $(id).addEventListener('change', () => {
+      updateNewCategoryInput(id);
+      if ($(id).value === NEW_CATEGORY) $(`${id}-new`).focus();
+    });
+  }
+
   // Categories the person adds
   $('category-edit-btn').addEventListener('click', () => openCategoryDialog(state.filters.category));
   $('category-close-btn').addEventListener('click', () => $('category-dialog').close());
@@ -1691,8 +1766,10 @@ function bindEvents() {
     e.preventDefault();
     submitCategoryDialog();
   });
+  $('category-match-btn').addEventListener('click', pickCategoryMatches);
   $('category-name').addEventListener('input', () => {
     $('category-error').textContent = '';
+    updateCategoryMatches();
   });
   $('category-recipe-search').addEventListener('input', (e) => {
     const wanted = e.target.value.trim().toLowerCase();
@@ -1777,13 +1854,13 @@ function bindEvents() {
 
     $('bulk-edit-modal-title').textContent = `Bulk Edit Labels (${count} recipes)`;
 
-    fillCategoryDatalist($('bulk-category-datalist'));
 
     // Reset fields & enable/disable states
     const form = $('bulk-edit-form');
     if (form) form.reset();
 
-    $('bulk-category-input').disabled = true;
+    $('bulk-category').disabled = true;
+    fillCategorySelect('bulk-category', 'mains');
     $('bulk-language-select').disabled = true;
     $('bulk-source-select').disabled = true;
     $('bulk-dietary-mode').disabled = true;
@@ -1795,8 +1872,9 @@ function bindEvents() {
 
   // Bulk Edit Modal field toggle handlers
   $('bulk-apply-category')?.addEventListener('change', (e) => {
-    $('bulk-category-input').disabled = !e.target.checked;
-    if (e.target.checked) $('bulk-category-input').focus();
+    $('bulk-category').disabled = !e.target.checked;
+    updateNewCategoryInput('bulk-category');
+    if (e.target.checked) $('bulk-category').focus();
   });
   $('bulk-apply-language')?.addEventListener('change', (e) => {
     $('bulk-language-select').disabled = !e.target.checked;
@@ -1839,6 +1917,9 @@ function bindEvents() {
     }
 
     const submitBtn = $('bulk-apply-submit-btn');
+    const categoryError = applyCategory ? getCategorySelectError('bulk-category') : '';
+    if (categoryError) return showToast(categoryError, true);
+
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.textContent = 'Updating...';
@@ -1846,7 +1927,6 @@ function bindEvents() {
 
     try {
       showToast(`Updating labels for ${count} recipes...`);
-      const newCategory = applyCategory ? ($('bulk-category-input')?.value.trim() || 'Other') : null;
       const newLanguage = applyLanguage ? $('bulk-language-select')?.value : null;
       const newSource = applySource ? $('bulk-source-select')?.value : null;
       const dietaryMode = $('bulk-dietary-mode')?.value || 'replace';
@@ -1863,8 +1943,6 @@ function bindEvents() {
       for (const id of selectedIds) {
         const recipe = state.recipes.find((r) => r.id === id);
         const updates = computeBulkRecipeUpdates(recipe, {
-          applyCategory,
-          newCategory,
           applyLanguage,
           newLanguage,
           applySource,
@@ -1875,7 +1953,7 @@ function bindEvents() {
           applyTags,
           tagsToAdd,
         });
-        if (applyCategory) Object.assign(updates, setRecipeCategory(recipe, newCategory, categoriesBefore));
+        if (applyCategory) Object.assign(updates, getPickedCategoryFields('bulk-category', recipe, categoriesBefore));
 
         if (Object.keys(updates).length > 0) {
           await bulkUpdateRecipes(state.user.uid, [id], updates);
@@ -2254,6 +2332,13 @@ function bindEvents() {
       ? state.recipes.find((r) => r.id === state.editingRecipeId)
       : null;
 
+    const categoryError = getCategorySelectError('edit-category');
+    if (categoryError) {
+      showToast(categoryError, true);
+      $('edit-category-new').focus();
+      return;
+    }
+
     const sourceVal = $('edit-source')?.value || (existing?.source || 'Manual');
 
     const photo = state.pendingThumbnailDataUri;
@@ -2266,8 +2351,8 @@ function bindEvents() {
           title,
           source: sourceVal,
           language: $('edit-language').value,
-          category: existing?.category || 'Other',
-          ...setRecipeCategory(existing, $('edit-category').value, state.recipes),
+          category: existing?.category || state.editorCategory?.category || 'Other',
+          ...getPickedCategoryFields('edit-category', existing || state.editorCategory, state.recipes),
           servings: $('edit-servings').value ? Number($('edit-servings').value) : null,
           prepTimeMinutes: $('edit-prep').value ? Number($('edit-prep').value) : null,
           cookTimeMinutes: $('edit-cook').value ? Number($('edit-cook').value) : null,

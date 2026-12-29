@@ -1405,6 +1405,35 @@ dialog.bulk-modal::backdrop {
   font-size: 0.85rem;
 }
 
+.category-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+}
+
+.category-suggestions:not(:empty) {
+  margin-bottom: 0.75rem;
+}
+
+.category-suggestion {
+  flex: 1 1 300px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 48px;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+  text-align: start;
+}
+
+.category-suggestion-action {
+  flex: none;
+  color: var(--accent-hover);
+  font-weight: 600;
+}
+
 /* Category dialog */
 .category-recipes {
   max-height: min(300px, 38vh);

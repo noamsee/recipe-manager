@@ -123,17 +123,73 @@ export function leaveOwnCategory(recipe) {
 }
 
 /**
- * Fields to save when the person writes a category on a recipe. A name that fits none of the fixed
- * groups becomes a category of its own. A name that was already there, such as one from an import, is
- * left as it was.
+ * Fields to save when the person picks a category from the list.
+ * Picking the group the recipe is already in changes nothing, so its original text is kept.
  */
-export function setRecipeCategory(recipe, name, recipes) {
-  const typed = normalizeName(name);
-  if (recipe && typed === normalizeName(recipe.category)) return {};
-  const isExistingOwn = listOwnCategories(recipes).some((g) => g.id === ownGroupId(name));
-  const isNew = getCategoryGroup(name) === 'other' && !FIXED_OTHER_NAMES.includes(typed);
-  if (isExistingOwn || isNew) return joinOwnCategory(recipe, name);
-  return { category: name.trim() || 'Other', ownCategory: false, previousCategory: null };
+export function moveToGroup(recipe, groupId, recipes) {
+  if (recipe && getRecipeGroup(recipe) === groupId) return {};
+  const own = listOwnCategories(recipes).find((g) => g.id === groupId);
+  if (own) return joinOwnCategory(recipe, own.label);
+  const fixed = CATEGORY_GROUPS.find((g) => g.id === groupId);
+  return { category: fixed?.label || 'Other', ownCategory: false, previousCategory: null };
+}
+
+/** Categories the app offers to add when it finds recipes that fit them. */
+export const SUGGESTED_CATEGORIES = ['רטבים', 'מרינדות'];
+
+const FINAL_LETTERS = { ך: 'כ', ם: 'מ', ן: 'נ', ף: 'פ', ץ: 'צ' };
+const toWords = (text) =>
+  String(text ?? '')
+    .toLowerCase()
+    .replace(/[ךםןףץ]/g, (letter) => FINAL_LETTERS[letter])
+    .split(/[^\p{L}\p{M}'׳’]+/u)
+    .filter(Boolean);
+const toStem = (word) => {
+  const stem = word.replace(/(יות|ימ|ות|ה|ת|s)$/, '');
+  return stem.length >= 3 ? stem : word;
+};
+
+/**
+ * Sauces and marinades also appear in the names of dishes made with them, such as "חצילים במרינדת דבש".
+ * Only a name that is about the sauce itself counts: it opens a Hebrew name, or closes an English one.
+ */
+const DISH_PARTS = {
+  רטב: {
+    he: /^(ה?רוטב|ה?רטב|טחינה|פסטו|איולי|מיונז|ויניגרט|קטשופ|סלסה|צ['׳’]?ימיצ['׳’]?ורי)/,
+    en: /^(sauces?|pesto|aioli|mayo|mayonnaise|vinaigrette|ketchup|salsa|chimichurri|dressing|tahini)$/,
+  },
+  מרינד: { he: /^(ה?מרינד|ה?משר(ה|ת)$)/, en: /^marinades?$/ },
+};
+
+function isAboutPart(text, part) {
+  const words = toWords(text);
+  if (!words.length) return false;
+  if (part.he.test(words[0])) return true;
+  // "Tomato sauce for pasta" is a sauce, "Chicken in tomato sauce" is not
+  const end = words.findIndex((w) => /^(for|with|in|and|on)$/.test(w));
+  return part.en.test(words[end < 0 ? words.length - 1 : end - 1] || '');
+}
+
+/** Recipes that fit a category by their name, or by the category text they were saved with. */
+export function findRecipesByCategoryName(name, recipes) {
+  const [firstWord] = toWords(name);
+  if (!firstWord || firstWord.length < 2) return [];
+  const stem = toStem(firstWord);
+  const part = DISH_PARTS[stem === 'רוטב' || /^sauce/.test(stem) ? 'רטב' : /^marinade/.test(stem) ? 'מרינד' : stem];
+  const fits = part
+    ? (text) => isAboutPart(text, part)
+    : (text) => toWords(text).some((word) => word.startsWith(stem));
+  return recipes.filter((r) => fits(r.title) || (!r.ownCategory && fits(r.category)));
+}
+
+/** Suggested categories that do not exist yet and have recipes that fit. */
+export function getCategorySuggestions(recipes) {
+  return SUGGESTED_CATEGORIES.filter((name) => !getCategoryNameError(name, recipes))
+    .map((name) => ({
+      name,
+      recipes: findRecipesByCategoryName(name, recipes).filter((r) => !r.ownCategory),
+    }))
+    .filter((s) => s.recipes.length > 0);
 }
 
 /** A vegan recipe is also vegetarian, even when only "vegan" is marked. */
