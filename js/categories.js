@@ -2,6 +2,8 @@
  * Recipe categories for the home screen.
  * Recipes keep the category text they were saved with, in Hebrew or English. This module decides which
  * of ten fixed groups that text belongs to, so "Salad" and "סלטים" are shown and counted together.
+ * A category that the person added is the exception: its recipes are marked `ownCategory`, and it is a
+ * group of its own under exactly the name they gave it. It exists as long as a recipe is in it.
  * Pure logic with zero dependencies, 100% testable in Node and browser.
  */
 
@@ -63,6 +65,77 @@ export function getCategoryGroup(category) {
   return 'other';
 }
 
+const OWN_PREFIX = 'own:';
+const FIXED_OTHER_NAMES = ['', 'other', 'אחר'];
+
+/** The same name typed with other spacing or letter case is the same category. */
+const normalizeName = (name) => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+export const isOwnGroup = (groupId) => groupId.startsWith(OWN_PREFIX);
+export const ownGroupId = (name) => OWN_PREFIX + normalizeName(name);
+
+/** The group a recipe is shown in: a category the person added, or one of CATEGORY_GROUPS. */
+export function getRecipeGroup(recipe) {
+  return recipe.ownCategory ? ownGroupId(recipe.category) : getCategoryGroup(recipe.category);
+}
+
+/** The categories the person added, by name. */
+export function listOwnCategories(recipes) {
+  const groups = new Map();
+  for (const r of recipes) {
+    if (r.ownCategory && !groups.has(getRecipeGroup(r))) {
+      groups.set(getRecipeGroup(r), { id: getRecipeGroup(r), label: r.category.trim() });
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label, 'he'));
+}
+
+/**
+ * Check a name for a category the person adds or renames.
+ * @param {string} name
+ * @param {Array<object>} recipes
+ * @param {string | null} [currentId] The group being renamed, which may keep its name
+ * @returns {string} What is wrong with the name, or '' when it can be used
+ */
+export function getCategoryNameError(name, recipes, currentId = null) {
+  const wanted = normalizeName(name);
+  if (!wanted) return 'צריך לכתוב שם לקטגוריה.';
+  const isFixed = FIXED_OTHER_NAMES.includes(wanted) || CATEGORY_GROUPS.some((g) => g.label === wanted);
+  const isTaken = listOwnCategories(recipes).some((g) => g.id === ownGroupId(name) && g.id !== currentId);
+  return isFixed || isTaken ? 'כבר יש קטגוריה בשם הזה.' : '';
+}
+
+/**
+ * Fields to save when a recipe moves into a category the person added. The category it had before is
+ * kept, so that the recipe can go back to it.
+ */
+export function joinOwnCategory(recipe, name) {
+  return {
+    category: name.trim().replace(/\s+/g, ' '),
+    ownCategory: true,
+    previousCategory: recipe?.ownCategory ? recipe.previousCategory || null : recipe?.category || null,
+  };
+}
+
+/** Fields to save when a recipe leaves a category the person added. */
+export function leaveOwnCategory(recipe) {
+  return { category: recipe.previousCategory || 'Other', ownCategory: false, previousCategory: null };
+}
+
+/**
+ * Fields to save when the person writes a category on a recipe. A name that fits none of the fixed
+ * groups becomes a category of its own. A name that was already there, such as one from an import, is
+ * left as it was.
+ */
+export function setRecipeCategory(recipe, name, recipes) {
+  const typed = normalizeName(name);
+  if (recipe && typed === normalizeName(recipe.category)) return {};
+  const isExistingOwn = listOwnCategories(recipes).some((g) => g.id === ownGroupId(name));
+  const isNew = getCategoryGroup(name) === 'other' && !FIXED_OTHER_NAMES.includes(typed);
+  if (isExistingOwn || isNew) return joinOwnCategory(recipe, name);
+  return { category: name.trim() || 'Other', ownCategory: false, previousCategory: null };
+}
+
 /** A vegan recipe is also vegetarian, even when only "vegan" is marked. */
 export function matchesDietary(recipe, dietary) {
   const marks = Array.isArray(recipe.dietary) ? recipe.dietary : [];
@@ -75,10 +148,13 @@ export function matchesDietary(recipe, dietary) {
 export function countByCategory(recipes) {
   const counts = new Map();
   for (const r of recipes) {
-    const id = getCategoryGroup(r.category);
+    const id = getRecipeGroup(r);
     counts.set(id, (counts.get(id) || 0) + 1);
   }
-  return CATEGORY_GROUPS.filter((g) => counts.has(g.id)).map((g) => ({ ...g, count: counts.get(g.id) }));
+  const other = CATEGORY_GROUPS.at(-1);
+  return [...CATEGORY_GROUPS.slice(0, -1), ...listOwnCategories(recipes), other]
+    .filter((g) => counts.has(g.id))
+    .map((g) => ({ ...g, count: counts.get(g.id) }));
 }
 
 export function countByDietary(recipes) {
@@ -92,7 +168,7 @@ export function countByDietary(recipes) {
 export function pickCategoryPhoto(recipes, groupId) {
   let best = null;
   for (const r of recipes) {
-    if (!r.thumbnailDataUri || getCategoryGroup(r.category) !== groupId) continue;
+    if (!r.thumbnailDataUri || getRecipeGroup(r) !== groupId) continue;
     const isBetter =
       !best ||
       (r.rating || 0) > (best.rating || 0) ||

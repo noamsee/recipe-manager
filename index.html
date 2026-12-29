@@ -33,11 +33,11 @@
   <meta name="twitter:description" content="Your bilingual Hebrew & English kitchen library. Extract recipes from Instagram & Facebook Reels, WhatsApp chats, and OneNote." />
   <meta name="twitter:image" content="https://noamsee.github.io/recipe-manager/assets/og-share-card.png?v=3" />
 
-  <link rel="stylesheet" href="css/styles.css?v=16" />
+  <link rel="stylesheet" href="css/styles.css?v=17" />
   <script src="js/vendor/jszip.min.js"></script>
 </head>
 <body>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" dir="auto" hidden></div>
 
   <!-- Sign-In Screen -->
   <main id="auth-screen" class="centered-card" hidden>
@@ -94,6 +94,7 @@
           <nav id="category-bar" class="category-bar" dir="rtl" aria-label="קטגוריות"></nav>
           <div class="library-list-heading" dir="rtl">
             <h2 id="library-list-title"></h2>
+            <button id="category-edit-btn" type="button" class="link-btn" hidden>עריכה</button>
             <button id="library-home-btn" type="button" class="btn-secondary">כל הקטגוריות</button>
           </div>
           <div class="library-toolbar-row" dir="rtl">
@@ -702,6 +703,25 @@
     </form>
   </dialog>
 
-  <script type="module" src="js/app.js?v=17"></script>
+  <!-- Add or edit a category -->
+  <dialog id="category-dialog" class="bulk-modal" dir="rtl" aria-labelledby="category-dialog-title">
+    <form id="category-form" class="stack" novalidate>
+      <div class="modal-header row between">
+        <h3 id="category-dialog-title">קטגוריה חדשה</h3>
+        <button type="button" id="category-close-btn" class="btn-ghost btn-sm" aria-label="סגירה">&times;</button>
+      </div>
+      <label>שם הקטגוריה <input id="category-name" type="text" maxlength="40" autocomplete="off" placeholder="למשל: פסטות, חגים, על האש" /></label>
+      <label>אילו מתכונים להכניס אליה? <input id="category-recipe-search" type="search" placeholder="חיפוש מתכון" /></label>
+      <div id="category-recipes" class="category-recipes"></div>
+      <p id="category-picked-count" class="muted small" aria-live="polite"></p>
+      <p id="category-error" class="category-error" role="alert"></p>
+      <div class="row between modal-footer">
+        <button type="submit" class="btn-primary">שמירה</button>
+        <button type="button" id="category-remove-btn" class="btn-danger" hidden>הסרת הקטגוריה</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js?v=18"></script>
 </body>
 </html>

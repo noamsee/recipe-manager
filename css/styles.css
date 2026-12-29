@@ -1405,6 +1405,67 @@ dialog.bulk-modal::backdrop {
   font-size: 0.85rem;
 }
 
+/* Category dialog */
+.category-recipes {
+  max-height: min(300px, 38vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.category-recipe {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.category-recipe + .category-recipe {
+  border-top: 1px solid var(--border);
+}
+
+.category-recipe input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+
+.category-recipe span {
+  flex: 1;
+  min-width: 0;
+}
+
+.category-recipe small {
+  flex: none;
+}
+
+#category-picked-count,
+.category-error {
+  margin: 0;
+}
+
+.category-error {
+  color: var(--danger);
+}
+
+.category-error:empty {
+  display: none;
+}
+
+.library-list-heading h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.library-list-heading #library-home-btn {
+  margin-inline-start: auto;
+  flex: none;
+}
+
 @media (min-width: 721px) {
   .category-bar {
     flex-wrap: wrap;

@@ -46,7 +46,7 @@ import {
   runCaptionFallbackExtraction,
   runSingleReelExtraction,
   saveImportSessionLog,
-} from './importer.js?v=7';
+} from './importer.js?v=8';
 import { extractRecipesFromZip, validateZipArchive } from './zip-importer.js?v=1';
 import {
   classifyQueueItems,
@@ -63,17 +63,24 @@ import {
   fetchUserRecipes,
   filterRecipes,
   saveRecipe,
-} from './recipes.js?v=8';
+} from './recipes.js?v=9';
 import {
   CATEGORY_GROUPS,
   countByCategory,
   countByDietary,
   DIETARY_FILTERS,
-  getCategoryGroup,
+  getCategoryNameError,
+  getRecipeGroup,
+  isOwnGroup,
+  joinOwnCategory,
+  leaveOwnCategory,
+  listOwnCategories,
+  ownGroupId,
   pickCategoryPhoto,
   pickFavoritesAndRecent,
+  setRecipeCategory,
   sortByTitle,
-} from './categories.js?v=1';
+} from './categories.js?v=2';
 import { createLibraryStore } from './library-store.js?v=1';
 import { recipeCache } from './recipe-cache.js?v=1';
 import { computeBulkRecipeUpdates } from './bulk-utils.js?v=1';
@@ -101,6 +108,8 @@ const state = {
   pendingOneNoteFailed: [],
   pendingZipRecipes: [],
   filters: { search: '', category: 'ALL', language: 'ALL', dietary: 'ALL', source: 'ALL' },
+  editingCategoryId: null, // the category open in the category dialog; null for a new one
+  categoryRecipeIds: new Set(), // recipes picked in the category dialog
   isListOpen: false, // the library shows its recipe list instead of the home
   selectedRecipeIds: new Set(),
   isBulkMode: false,
@@ -222,7 +231,8 @@ async function refreshShoppingList() {
   renderShoppingList();
 }
 
-const categoryLabel = (id) => CATEGORY_GROUPS.find((g) => g.id === id)?.label || '';
+const categoryLabel = (id) =>
+  [...CATEGORY_GROUPS, ...listOwnCategories(state.recipes)].find((g) => g.id === id)?.label || '';
 const dietaryLabel = (id) => DIETARY_FILTERS.find((d) => d.id === id)?.label || '';
 
 /** Suggest the shared category names, plus any other name already in use. */
@@ -230,6 +240,7 @@ function fillCategoryDatalist(datalist) {
   if (!datalist) return;
   const names = new Set([
     ...CATEGORY_GROUPS.map((g) => g.label),
+    ...listOwnCategories(state.recipes).map((g) => g.label),
     ...state.recipes.map((r) => r.category).filter(Boolean).sort(),
   ]);
   datalist.replaceChildren(
@@ -315,7 +326,10 @@ function renderLibraryHome() {
       <div class="recipe-row"></div>
     </section>
     <section>
-      <div class="library-section-heading"><h2>קטגוריות</h2></div>
+      <div class="library-section-heading">
+        <h2>קטגוריות</h2>
+        <button type="button" class="link-btn" data-new-category>+ קטגוריה חדשה</button>
+      </div>
       <div class="category-tiles"></div>
     </section>
     <section>
@@ -324,6 +338,7 @@ function renderLibraryHome() {
     </section>
   `;
   home.querySelector('[data-open-all]').addEventListener('click', () => openLibraryList());
+  home.querySelector('[data-new-category]').addEventListener('click', () => openCategoryDialog());
 
   const row = home.querySelector('.recipe-row');
   for (const recipe of pickFavoritesAndRecent(recipes)) row.appendChild(createHomeCard(recipe));
@@ -336,10 +351,10 @@ function renderLibraryHome() {
     tile.className = 'category-tile';
     tile.innerHTML = `
       <img alt="" />
-      <span class="category-tile-text"><span>${group.label}</span><strong>${group.count}</strong></span>
+      <span class="category-tile-text"><span>${escapeHtml(group.label)}</span><strong>${group.count}</strong></span>
     `;
     tile.querySelector('img').src =
-      pickCategoryPhoto(recipes, group.id) || `assets/categories/${group.id}.svg`;
+      pickCategoryPhoto(recipes, group.id) || getCategoryDrawing(group.id);
     tile.addEventListener('click', () => openLibraryList({ category: group.id }));
     tiles.appendChild(tile);
   }
@@ -355,9 +370,12 @@ function renderLibraryHome() {
   }
 }
 
+const getCategoryDrawing = (groupId) =>
+  `assets/categories/${isOwnGroup(groupId) ? 'other' : groupId}.svg`;
+
 /** The recipe's photo, or a drawing of its category. */
 function getCardImage(recipe) {
-  return recipe.thumbnailDataUri || `assets/categories/${getCategoryGroup(recipe.category)}.svg`;
+  return recipe.thumbnailDataUri || getCategoryDrawing(getRecipeGroup(recipe));
 }
 
 function createHomeCard(recipe) {
@@ -391,6 +409,10 @@ function createHomeCard(recipe) {
 function renderCategoryBar() {
   const bar = $('category-bar');
   const recipes = recipesInChosenLanguage();
+  // A category the person added is gone once its last recipe left it
+  if (isOwnGroup(state.filters.category) && !categoryLabel(state.filters.category)) {
+    state.filters.category = 'ALL';
+  }
   const active = state.filters.category;
   const barScroll = bar.scrollLeft;
   const groups = [{ id: 'ALL', label: 'הכול', count: recipes.length }, ...countByCategory(recipes)];
@@ -405,7 +427,7 @@ function renderCategoryBar() {
     btn.type = 'button';
     btn.className = 'pill-btn';
     btn.setAttribute('aria-pressed', String(group.id === active));
-    btn.innerHTML = `${group.label} <strong>${group.count}</strong>`;
+    btn.innerHTML = `${escapeHtml(group.label)} <strong>${group.count}</strong>`;
     btn.addEventListener('click', () => {
       state.isListOpen = true;
       state.filters.category = group.id;
@@ -424,6 +446,114 @@ function revealActiveCategory() {
   const barBox = bar.getBoundingClientRect();
   const box = active.getBoundingClientRect();
   bar.scrollLeft += box.left + box.width / 2 - (barBox.left + barBox.width / 2);
+}
+
+/** Add a category, or edit one that the person added: its name and the recipes in it. */
+function openCategoryDialog(groupId = null) {
+  const label = groupId ? categoryLabel(groupId) : '';
+  state.editingCategoryId = groupId;
+  state.categoryRecipeIds = new Set(
+    state.recipes.filter((r) => groupId && getRecipeGroup(r) === groupId).map((r) => r.id)
+  );
+  $('category-dialog-title').textContent = groupId ? 'עריכת קטגוריה' : 'קטגוריה חדשה';
+  $('category-name').value = label;
+  $('category-recipe-search').value = '';
+  $('category-error').textContent = '';
+  $('category-remove-btn').hidden = !groupId;
+  // The recipes already in the category come first. The order stays while the person picks.
+  const inside = state.recipes.filter((r) => state.categoryRecipeIds.has(r.id));
+  const outside = state.recipes.filter((r) => !state.categoryRecipeIds.has(r.id));
+  renderCategoryRecipes([...sortByTitle(inside), ...sortByTitle(outside)]);
+  $('category-dialog').showModal();
+}
+
+function renderCategoryRecipes(recipes) {
+  $('category-recipes').replaceChildren(
+    ...recipes.map((recipe) => {
+      const row = document.createElement('label');
+      row.className = 'category-recipe';
+      row.dataset.search = recipe.title.toLowerCase();
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = state.categoryRecipeIds.has(recipe.id);
+      box.addEventListener('change', () => {
+        if (box.checked) state.categoryRecipeIds.add(recipe.id);
+        else state.categoryRecipeIds.delete(recipe.id);
+        updateCategoryPickedCount();
+      });
+      const title = document.createElement('span');
+      title.dir = 'auto';
+      title.textContent = recipe.title;
+      const current = document.createElement('small');
+      current.className = 'muted';
+      current.textContent = categoryLabel(getRecipeGroup(recipe));
+      row.append(box, title, current);
+      return row;
+    })
+  );
+  updateCategoryPickedCount();
+}
+
+function updateCategoryPickedCount() {
+  $('category-error').textContent = '';
+  $('category-picked-count').textContent = `נבחרו ${state.categoryRecipeIds.size} מתכונים`;
+}
+
+/** Save category fields on several recipes, then show the result. */
+async function saveCategoryChanges(changes) {
+  const buttons = $('category-dialog').querySelectorAll('button');
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    await Promise.all(
+      changes.map(([recipe, fields]) => bulkUpdateRecipes(state.user.uid, [recipe.id], fields))
+    );
+    $('category-dialog').close();
+    return true;
+  } catch (err) {
+    console.error('Failed to save the category:', err);
+    $('category-error').textContent = 'השמירה לא הושלמה. בדקו את החיבור ונסו שוב.';
+    return false;
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+    await refreshLibrary().catch(console.warn);
+  }
+}
+
+async function submitCategoryDialog() {
+  const groupId = state.editingCategoryId;
+  const name = $('category-name').value;
+  const picked = state.categoryRecipeIds;
+  const error =
+    getCategoryNameError(name, state.recipes, groupId) ||
+    (picked.size ? '' : 'צריך לבחור לפחות מתכון אחד.');
+  $('category-error').textContent = error;
+  if (error) return;
+
+  const changes = [];
+  for (const recipe of state.recipes) {
+    const isInside = Boolean(groupId) && getRecipeGroup(recipe) === groupId;
+    if (picked.has(recipe.id)) {
+      const fields = joinOwnCategory(recipe, name);
+      if (!isInside || fields.category !== recipe.category) changes.push([recipe, fields]);
+    } else if (isInside) {
+      changes.push([recipe, leaveOwnCategory(recipe)]);
+    }
+  }
+  if (await saveCategoryChanges(changes)) {
+    openLibraryList({ category: ownGroupId(name) });
+    showToast('הקטגוריה נשמרה.');
+  }
+}
+
+async function removeOwnCategory() {
+  const groupId = state.editingCategoryId;
+  const inside = state.recipes.filter((r) => getRecipeGroup(r) === groupId);
+  const message = `להסיר את הקטגוריה "${categoryLabel(groupId)}"? המתכונים לא יימחקו, ויחזרו לקטגוריה הקודמת שלהם.`;
+  if (!confirm(message)) return;
+  if (await saveCategoryChanges(inside.map((r) => [r, leaveOwnCategory(r)]))) {
+    openLibraryHome();
+    showToast('הקטגוריה הוסרה.');
+  }
 }
 
 function libraryListTitle() {
@@ -461,6 +591,7 @@ function renderRecipeGrid() {
   }
 
   $('library-list-title').textContent = libraryListTitle();
+  $('category-edit-btn').hidden = !isOwnGroup(state.filters.category);
 
   // Update bulk toolbar & actions bar
   const bulkBar = $('bulk-actions-bar');
@@ -1551,6 +1682,27 @@ function bindEvents() {
     renderLibrary();
   });
   $('library-home-btn').addEventListener('click', openLibraryHome);
+
+  // Categories the person adds
+  $('category-edit-btn').addEventListener('click', () => openCategoryDialog(state.filters.category));
+  $('category-close-btn').addEventListener('click', () => $('category-dialog').close());
+  $('category-remove-btn').addEventListener('click', removeOwnCategory);
+  $('category-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitCategoryDialog();
+  });
+  $('category-name').addEventListener('input', () => {
+    $('category-error').textContent = '';
+  });
+  $('category-recipe-search').addEventListener('input', (e) => {
+    const wanted = e.target.value.trim().toLowerCase();
+    for (const row of $('category-recipes').children) row.hidden = !row.dataset.search.includes(wanted);
+  });
+  // Enter in the recipe search would otherwise save the category
+  $('category-recipe-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') e.preventDefault();
+  });
+
   for (const mark of DIETARY_FILTERS) {
     const opt = document.createElement('option');
     opt.value = mark.id;
@@ -1706,6 +1858,7 @@ function bindEvents() {
         : null;
 
       const selectedIds = Array.from(state.selectedRecipeIds);
+      const categoriesBefore = state.recipes.map((r) => ({ ...r }));
 
       for (const id of selectedIds) {
         const recipe = state.recipes.find((r) => r.id === id);
@@ -1722,6 +1875,7 @@ function bindEvents() {
           applyTags,
           tagsToAdd,
         });
+        if (applyCategory) Object.assign(updates, setRecipeCategory(recipe, newCategory, categoriesBefore));
 
         if (Object.keys(updates).length > 0) {
           await bulkUpdateRecipes(state.user.uid, [id], updates);
@@ -1803,6 +1957,8 @@ function bindEvents() {
           ...translated,
           notes: recipe.notes,
           rating: recipe.rating,
+          // A category the person added keeps the name they gave it
+          ...(recipe.ownCategory && { category: recipe.category }),
         },
         recipe.id,
         { keepPhoto: true }
@@ -2110,7 +2266,8 @@ function bindEvents() {
           title,
           source: sourceVal,
           language: $('edit-language').value,
-          category: $('edit-category').value.trim() || 'Other',
+          category: existing?.category || 'Other',
+          ...setRecipeCategory(existing, $('edit-category').value, state.recipes),
           servings: $('edit-servings').value ? Number($('edit-servings').value) : null,
           prepTimeMinutes: $('edit-prep').value ? Number($('edit-prep').value) : null,
           cookTimeMinutes: $('edit-cook').value ? Number($('edit-cook').value) : null,

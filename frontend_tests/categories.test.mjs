@@ -4,9 +4,14 @@ import {
   countByCategory,
   countByDietary,
   getCategoryGroup,
+  getCategoryNameError,
+  getRecipeGroup,
+  joinOwnCategory,
+  leaveOwnCategory,
   matchesDietary,
   pickCategoryPhoto,
   pickFavoritesAndRecent,
+  setRecipeCategory,
   sortByTitle,
 } from '../js/categories.js';
 
@@ -64,4 +69,37 @@ test('sortByTitle orders alphabetically without changing the original list', () 
   const recipes = [{ title: 'שקשוקה' }, { title: 'בורקס' }, { title: 'חלה' }];
   assert.deepEqual(sortByTitle(recipes).map((r) => r.title), ['בורקס', 'חלה', 'שקשוקה']);
   assert.equal(recipes[0].title, 'שקשוקה');
+});
+
+test('an added category is a group of its own, shown before "אחר"', () => {
+  const pasta = { id: 'p', category: 'פסטות', ownCategory: true };
+  const recipes = [{ category: 'zzz' }, pasta, { category: 'פסטה' }];
+  assert.deepEqual(countByCategory(recipes).map((c) => [c.label, c.count]), [['עיקריות', 1], ['פסטות', 1], ['אחר', 1]]);
+});
+
+test('a recipe goes back to its earlier category when it leaves an added one', () => {
+  const soup = { id: 's', category: 'Soup' };
+  const joined = { ...soup, ...joinOwnCategory(soup, ' חורף ') };
+  assert.equal(getRecipeGroup(joined), 'own:חורף');
+  const renamed = { ...joined, ...joinOwnCategory(joined, 'ימים קרים') };
+  assert.equal(renamed.previousCategory, 'Soup');
+  assert.equal(getRecipeGroup({ ...renamed, ...leaveOwnCategory(renamed) }), 'soups');
+});
+
+test('a category name must be new, but a category can keep its own name', () => {
+  const recipes = [{ category: 'חגים', ownCategory: true }];
+  assert.ok(getCategoryNameError('  ', recipes));
+  assert.ok(getCategoryNameError('סלטים', recipes));
+  assert.ok(getCategoryNameError('חגים ', recipes));
+  assert.equal(getCategoryNameError('חגים', recipes, 'own:חגים'), '');
+  assert.equal(getCategoryNameError('פסטות', recipes), '');
+});
+
+test('writing a category on a recipe adds it only when the name is new to the app', () => {
+  const recipes = [{ category: 'פסטות', ownCategory: true }];
+  assert.equal(setRecipeCategory(null, 'חגים', recipes).ownCategory, true);
+  assert.equal(setRecipeCategory(null, 'פסטות', recipes).ownCategory, true);
+  assert.equal(setRecipeCategory(null, 'Salad', recipes).ownCategory, false);
+  assert.equal(setRecipeCategory(null, '', recipes).category, 'Other');
+  assert.deepEqual(setRecipeCategory({ category: 'imported' }, 'imported', recipes), {});
 });
